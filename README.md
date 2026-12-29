@@ -71,7 +71,7 @@ Choose `WebGPU` for long work on many items; for little work, starting the GPU t
 
 - Numbers without a type have 32 bits, about 7 digits. Items, arguments, variables and constants that are whole numbers above 16,777,216, or too large, are refused at the start.
 - Where Scratch goes on with infinity or 0, such as after dividing by 0 or `sqrt` of -1, the task fails and names the item.
-- One item may go round its loops 100,000 times in all.
+- Loops have no limit, as is usual on a GPU. A loop that never ends cannot be stopped: the stop button and the 30 seconds end the task, but the GPU may stay busy and slow down the screen. Quit the browser then.
 - It needs a browser with WebGPU and a page from HTTPS. Otherwise the task fails with `UNAVAILABLE`.
 
 ### Number buffers
@@ -110,7 +110,7 @@ fn kernel(x: f32, by: f32) -> f32 { return x * by; }
 - Run the block before starting a task, for example under the green flag. The blocks of the function are then used only by the engine `JavaScript`. Without `returns` in the definition, the function returns a number.
 - If the source is wrong, the error names its line and that engine refuses the function; it does not go back to the blocks.
 - WAT can have several functions, one of them named `$kernel`, all number instructions, `block`, `loop`, `if` and `br`. Imports, memory, tables, globals and SIMD are not available.
-- WGSL can have helper functions, constants and structures, but no attributes or bindings, and no names beginning with `compute_`. The limit of 100,000 rounds applies.
+- WGSL can have helper functions, constants and structures, but no attributes or bindings, and no names beginning with `compute_`.
 - `first difference between the blocks of [f] and [engine]` checks a handwritten version against the blocks.
 
 ## Requirements and safety

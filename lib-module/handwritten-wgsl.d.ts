@@ -6,11 +6,6 @@ export declare const RESERVED = "compute_";
 export interface WgslFunction {
     params: string[];
     result: string;
-    /** The source with a check in every loop. Lines stay where they were. */
-    code: string;
 }
-/**
- * Reads handwritten WGSL as far as needed: the types of `fn kernel`, and where loops begin. A GPU cannot be
- * stopped, so each round of a loop runs `tired` first and leaves the function when it is true.
- */
-export declare function readWgsl(source: string, tired: string): WgslFunction;
+/** Refuses what reaches beyond a function, and reads the types of `fn kernel`. */
+export declare function readWgsl(source: string): WgslFunction;

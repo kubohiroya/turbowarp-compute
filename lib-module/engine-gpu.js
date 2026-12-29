@@ -8,7 +8,7 @@ export class EngineError extends Error {
     }
 }
 const NO_FAULT = 0xffffffff;
-const FAULTS_SIZE = 8;
+const FAULT_SIZE = 4;
 let current;
 /** One device for the whole Worker, asked for again after it was lost. */
 function acquireDevice() {
@@ -95,11 +95,11 @@ async function run({ device, layout, pipeline }, kernel, { start, count, items, 
         const values = !itemType ? new Uint32Array(0) : toBits(items ?? Array.from({ length: count }, (_, index) => start + index), () => itemType);
         const argTypes = params.filter((_, index) => typeof bindings[index] === 'object').map(({ type }) => type);
         const results = buffer(STORAGE | COPY_SRC, count * 4);
-        const faults = buffer(STORAGE | COPY_SRC, Uint32Array.of(NO_FAULT, NO_FAULT));
-        const read = buffer(MAP_READ, FAULTS_SIZE + count * 4);
+        const fault = buffer(STORAGE | COPY_SRC, Uint32Array.of(NO_FAULT));
+        const read = buffer(MAP_READ, FAULT_SIZE + count * 4);
         const bound = [
             buffer(UNIFORM, Uint32Array.of(start, count)), buffer(STORAGE, toBits([...args, ...outer], (index) => argTypes[index] ?? 'num')),
-            buffer(STORAGE, values), results, faults
+            buffer(STORAGE, values), results, fault
         ];
         const encoder = device.createCommandEncoder();
         const pass = encoder.beginComputePass();
@@ -109,8 +109,8 @@ async function run({ device, layout, pipeline }, kernel, { start, count, items, 
         }));
         pass.dispatchWorkgroups(Math.ceil(count / WORKGROUP_SIZE));
         pass.end();
-        encoder.copyBufferToBuffer(faults, 0, read, 0, FAULTS_SIZE);
-        encoder.copyBufferToBuffer(results, 0, read, FAULTS_SIZE, count * 4);
+        encoder.copyBufferToBuffer(fault, 0, read, 0, FAULT_SIZE);
+        encoder.copyBufferToBuffer(results, 0, read, FAULT_SIZE, count * 4);
         device.queue.submit([encoder.finish()]);
         const [unread, ...problems] = await Promise.all([
             read.mapAsync(GPUMapMode.READ).then(() => undefined, (error) => error), device.popErrorScope(), device.popErrorScope()
@@ -120,11 +120,10 @@ async function run({ device, layout, pipeline }, kernel, { start, count, items, 
         if (problem)
             throw new Error(problem.message);
         const content = read.getMappedRange();
-        const [number, rounds] = new Uint32Array(content, 0, 2);
-        if (number !== NO_FAULT || rounds !== NO_FAULT) {
-            return { fault: start + Math.min(number, rounds), why: number < rounds ? 'number' : 'rounds' };
-        }
-        return { values: Float64Array.from(new VIEWS[result](content, FAULTS_SIZE, count)) };
+        const [first] = new Uint32Array(content, 0, 1);
+        if (first !== NO_FAULT)
+            return { fault: start + first };
+        return { values: Float64Array.from(new VIEWS[result](content, FAULT_SIZE, count)) };
     }
     finally {
         for (const made of buffers)

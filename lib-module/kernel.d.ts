@@ -20,15 +20,11 @@ export interface Range {
     /** Values from outside the function, read when the task started. */
     outer: readonly number[];
 }
-/**
- * Results of a range, or the item that stopped it: a number that cannot be used came up, or it went round
- * its loops too often for the engine.
- */
+/** Results of a range, or the item that stopped it, because a number that cannot be used came up. */
 export type RangeResult = {
     values: Float64Array<ArrayBuffer>;
 } | {
     fault: number;
-    why: 'number' | 'rounds';
 };
 export type RunRange = (range: Range) => RangeResult;
 export type RunRangeLater = (range: Range) => Promise<RangeResult>;

@@ -10,17 +10,12 @@ export const RESERVED = 'compute_';
 export interface WgslFunction {
   params: string[];
   result: string;
-  /** The source with a check in every loop. Lines stay where they were. */
-  code: string;
 }
 
-interface Token {text: string; at: number; line: number}
+interface Token {text: string; line: number}
 
-/**
- * Reads handwritten WGSL as far as needed: the types of `fn kernel`, and where loops begin. A GPU cannot be
- * stopped, so each round of a loop runs `tired` first and leaves the function when it is true.
- */
-export function readWgsl(source: string, tired: string): WgslFunction {
+/** Refuses what reaches beyond a function, and reads the types of `fn kernel`. */
+export function readWgsl(source: string): WgslFunction {
   const tokens = tokenize(source);
   const text = (index: number) => tokens[index]?.text;
   tokens.forEach(({text: word, line}, index) => {
@@ -32,37 +27,15 @@ export function readWgsl(source: string, tired: string): WgslFunction {
     }
   });
 
-  let kernel: Omit<WgslFunction, 'code'> | undefined;
-  let result = '';
-  let code = '', copied = 0;
-  for (let index = 0; index < tokens.length; index++) {
-    const {text: word, line} = tokens[index]!;
-    const body = () => {
-      const found = tokens.findIndex((token, at) => at > index && token.text === '{');
-      if (found < 0) throw compileError(`This ${word} has no {.`, line);
-      return found;
-    };
-    if (word === 'fn') {
-      const end = body();
-      let close = index + 2;
-      for (let depth = 0; close < end; close++) {
-        if (text(close) === '(') depth++;
-        else if (text(close) === ')' && --depth === 0) break;
-      }
-      result = text(close + 1) === '->' ? tokens.slice(close + 2, end).map((token) => token.text).join('') : '';
-      if (text(index + 1) === 'kernel') {
-        // Parameters are numbers and booleans, so a comma always separates two of them.
-        const params = tokens.slice(index + 3, close).map((token) => token.text).join(' ').split(' , ').join(',').split(',');
-        kernel = {params: params.map((param) => param.split(':')[1]?.trim() ?? '').filter(Boolean), result};
-      }
-    } else if (word === 'loop' || word === 'while' || word === 'for') {
-      const {at} = tokens[body()]!;
-      code += `${source.slice(copied, at + 1)} if (${tired}) { return${result ? ` ${result}()` : ''}; }`;
-      copied = at + 1;
-    }
-  }
-  if (!kernel) throw compileError('There is no fn kernel.');
-  return {...kernel, code: code + source.slice(copied)};
+  const start = tokens.findIndex(({text: word}, index) => word === 'fn' && text(index + 1) === 'kernel');
+  if (start < 0) throw compileError('There is no fn kernel.');
+  const end = tokens.findIndex(({text: word}, index) => index > start && word === '{');
+  if (end < 0) throw compileError('This fn has no {.', tokens[start]!.line);
+  const close = tokens.findIndex(({text: word}, index) => index > start && word === ')');
+  const words = (from: number, to: number) => tokens.slice(from, to).map((token) => token.text);
+  // Parameters are numbers and booleans, so a comma always separates two of them.
+  const params = words(start + 3, close).join(' ').split(',').map((param) => param.split(':')[1]?.trim() ?? '').filter(Boolean);
+  return {params, result: text(close + 1) === '->' ? words(close + 2, end).join('') : ''};
 }
 
 function tokenize(source: string): Token[] {
@@ -83,7 +56,7 @@ function tokenize(source: string): Token[] {
         else depth += found[0] === '/*' ? 1 : -1;
         token.lastIndex = next.lastIndex;
       }
-    } else if (!/^(?:\s|\/\/)/u.test(text)) tokens.push({text, at: match.index, line});
+    } else if (!/^(?:\s|\/\/)/u.test(text)) tokens.push({text, line});
   }
   return tokens;
 }

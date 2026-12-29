@@ -23,11 +23,8 @@ export interface Range {
   outer: readonly number[];
 }
 
-/**
- * Results of a range, or the item that stopped it: a number that cannot be used came up, or it went round
- * its loops too often for the engine.
- */
-export type RangeResult = {values: Float64Array<ArrayBuffer>} | {fault: number; why: 'number' | 'rounds'};
+/** Results of a range, or the item that stopped it, because a number that cannot be used came up. */
+export type RangeResult = {values: Float64Array<ArrayBuffer>} | {fault: number};
 
 export type RunRange = (range: Range) => RangeResult;
 export type RunRangeLater = (range: Range) => Promise<RangeResult>;

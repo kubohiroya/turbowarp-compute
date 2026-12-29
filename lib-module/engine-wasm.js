@@ -319,7 +319,7 @@ export function createWasmEngine(kernel) {
         }
         catch (error) {
             if (error instanceof WebAssembly.RuntimeError)
-                return { fault: start + at.value, why: 'number' };
+                return { fault: start + at.value };
             throw error;
         }
         return { values: new Float64Array(memory.buffer, size, count).slice() };

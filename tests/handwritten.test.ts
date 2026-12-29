@@ -135,9 +135,9 @@ describe('WebAssembly text', () => {
     expect(run('(func (param f32 i32) (result f32) (f32.add (local.get 0) (f32.convert_i32_u (local.get 1))))', [0.5], ['f32', 'bool'], 'f32', [1])).toEqual([1.5]);
     const inverse = '(func (param f64) (result f64) (f64.div (f64.const 1) (local.get 0)))';
     expect(run(inverse, [2, 4])).toEqual([0.5, 0.25]);
-    expect(run(inverse, [2, 0, 0])).toEqual({fault: 1, why: 'number'});
-    expect(run('(func (param f64) (result f64) (f64.const nan))', [2])).toEqual({fault: 0, why: 'number'});
-    expect(run('(func (param i32) (result i32) (i32.div_s (i32.const 1) (local.get 0)))', [1, 0], ['i32'], 'i32')).toEqual({fault: 1, why: 'number'});
+    expect(run(inverse, [2, 0, 0])).toEqual({fault: 1});
+    expect(run('(func (param f64) (result f64) (f64.const nan))', [2])).toEqual({fault: 0});
+    expect(run('(func (param i32) (result i32) (i32.div_s (i32.const 1) (local.get 0)))', [1, 0], ['i32'], 'i32')).toEqual({fault: 1});
   });
 
   it('says in which line something is wrong', () => {
@@ -162,13 +162,9 @@ describe('handwritten WGSL', () => {
     try { checkWgsl(made('wgsl', source, types, result)); return ''; } catch (problem) { return (problem as Error).message; }
   };
 
-  it('stays in its lines and gets a check in every loop', () => {
+  it('is taken as it is, at the start of the shader', () => {
     const source = 'fn half(x: i32) { while x > 1 { } }\nfn kernel(a: f32,\n  b: u32,) -> f32 {\n  /* loop { */ // loop {\n  for (var i = 0u; i < b; i++) { loop { break; } }\n  return a;\n}';
-    const code = compileWgsl({program: made('wgsl', source, ['num', 'u32']), bindings: ['item', {arg: 0}]});
-    expect(code.split('\n').slice(0, 7)).toEqual([
-      'fn half(x: i32) { while x > 1 { if (compute_tired()) { return; } } }', 'fn kernel(a: f32,', '  b: u32,) -> f32 {', '  /* loop { */ // loop {',
-      '  for (var i = 0u; i < b; i++) { if (compute_tired()) { return f32(); } loop { if (compute_tired()) { return f32(); } break; } }', '  return a;', '}'
-    ]);
+    expect(compileWgsl({program: made('wgsl', source, ['num', 'u32']), bindings: ['item', {arg: 0}]}).startsWith(`${source}\n`)).toBe(true);
   });
 
   it('refuses what reaches beyond the function', () => {

@@ -27,6 +27,8 @@ const contents = `
     forever: {
       program: lower([source({i: 'number'}), save([until(op('gt', 1, 2), set('a', 1)), give(1)])]).program, bindings: ['item']
     },
+    // More rounds than a small limit would allow.
+    patient: {program: lower([source({i: 'number'}), save([set('n', arg('i')), repeat(1000000, set('n', op('add', get('n'), 1))), give(get('n'))])]).program, bindings: ['item']},
     // Calls, a counted loop, a variable and a constant sum that is too large for 32 bits.
     nested: {
       program: lower(
@@ -171,7 +173,7 @@ try {
   assert.deepEqual(typed.wrong, []);
   assert.deepEqual(typed.conversion.found, typed.conversion.expected);
 
-  // Written by hand: WAT and WGSL give what the blocks give, a loop without end is cut off, and an error names its line.
+  // Written by hand: WAT and WGSL give what the blocks give, long loops run to their end, and an error names its line.
   const written = await gpu.evaluate(async () => {
     const params = [{name: 'i', type: 'u32'}];
     const wat = `(func (param $x i32) (result i32)
@@ -192,24 +194,24 @@ try {
       const x = Math.imul(index, 1103515245);
       return value === ((x ^ (x >>> 15)) >>> 0);
     });
-    const endless = await run('wgsl', 'fn kernel(i: u32) -> u32 { var n = i; loop { n++; if (n == 0u && i == 9u) { return 1u; } } }', 3);
+    const patient = await run('wgsl', 'fn kernel(i: u32) -> u32 { var n = i; for (var k = 0u; k < 1000000u; k++) { n = n * 5u + 1u; } return n; }', 3);
     const wrong = await run('wgsl', 'fn kernel(i: u32) -> u32 {\n  return i + 1f;\n}', 3);
-    return {states: [cpu.state, cpu.engine, gpuDone.state, gpuDone.engine], right: [right(cpu.values), right(gpuDone.values)], endless: endless.code, wrong: [wrong.code, wrong.message.slice(0, 7)], ms: [cpu.ms, gpuDone.ms]};
+    return {states: [cpu.state, cpu.engine, gpuDone.state, gpuDone.engine], right: [right(cpu.values), right(gpuDone.values)], patient: [...patient.values], wrong: [wrong.code, wrong.message.slice(0, 7)], ms: [cpu.ms, gpuDone.ms]};
   });
   console.log(`1048576 handwritten items: WebAssembly ${written.ms[0].toFixed(0)} ms, WebGPU ${written.ms[1].toFixed(0)} ms`);
   delete written.ms;
-  assert.deepEqual(written, {states: ['done', 'wasm', 'done', 'webgpu'], right: [true, true], endless: 'LIMIT', wrong: ['COMPILE', 'Line 2:']});
+  assert.deepEqual(written, {states: ['done', 'wasm', 'done', 'webgpu'], right: [true, true], patient: [0, 1, 2].map((n) => { for (let k = 0; k < 1000000; k++) n = (Math.imul(n, 5) + 1) >>> 0; return n; }), wrong: ['COMPILE', 'Line 2:']});
 
   const [far, limits] = await gpu.evaluate(async () => {
     const {start} = globalThis;
-    const endless = start('forever', 20000, 'webgpu');
+    const patient = start('patient', 3, 'webgpu');
     const late = start('escape', 43200, 'webgpu', {timeoutMs: 1});
     const stopped = start('escape', 43200, 'webgpu');
     stopped.handle.cancel();
-    const outcomes = [await endless.settled, await late.settled, await stopped.settled];
-    return [await start('escape', 43200, 'webgpu').settled, outcomes.map(({code, item}) => [code, item])];
+    const outcomes = [await patient.settled, await late.settled, await stopped.settled];
+    return [await start('escape', 43200, 'webgpu').settled, outcomes.map(({code, values}) => code ?? values)];
   });
-  assert.deepEqual(limits, [['LIMIT', 0], ['TIMEOUT', undefined], ['CANCELLED', undefined]]);
+  assert.deepEqual(limits, [[1000000, 1000001, 1000002], 'TIMEOUT', 'CANCELLED']);
   assert.deepEqual([far.state, far.engine], ['done', 'webgpu']);
   const differing = far.values.filter((value, index) => value !== js.values[index]).length;
   assert.ok(differing < 43200 * 0.01, `${differing} items differ`);

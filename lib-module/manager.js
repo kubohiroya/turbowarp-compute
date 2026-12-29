@@ -1,5 +1,4 @@
 import { releaseProxy, wrap } from 'comlink';
-import { MAX_ROUNDS } from './engine-wgsl.js';
 import { ComputeError } from './errors.js';
 export const DEFAULT_TIMEOUT_MS = 30000;
 /** Ranges for each Worker: enough to even out items of different cost. */
@@ -160,10 +159,6 @@ export class TaskManager {
             return;
         }
         if ('fault' in response) {
-            if (response.why === 'rounds') {
-                this.settle(task, new ComputeError('LIMIT', `Item ${response.fault} (from 0) repeats more than ${MAX_ROUNDS} times, which is too long for WebGPU.`, { item: response.fault }));
-                return;
-            }
             this.settle(task, new ComputeError('NUMERIC', `Item ${response.fault} (from 0) gives a value that is not a finite number, or compares one.`, { item: response.fault }));
             return;
         }

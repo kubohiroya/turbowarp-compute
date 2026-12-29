@@ -203,13 +203,6 @@ describe('the task manager', () => {
     expect(await also.settled).toMatchObject({state: 'done', values: Float64Array.of(12)});
   });
 
-  it('names the item that repeats too often for the GPU', async () => {
-    const to = manager({automatic: false});
-    const {settled} = submit(to, {...items(1), engine: 'webgpu'});
-    await asked(0); FakeWorker.all[0]!.asked[0]!.answer({fault: 0, why: 'rounds', engine: 'webgpu', ms: 1});
-    expect(await settled).toMatchObject({error: {code: 'LIMIT', place: {item: 0}}});
-  });
-
   it('refuses more tasks than it can hold', () => {
     const to = manager({automatic: false, maxTasks: 1});
     submit(to, items(1));

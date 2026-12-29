@@ -1,5 +1,4 @@
 import {releaseProxy, wrap, type Remote} from 'comlink';
-import {MAX_ROUNDS} from './engine-wgsl.js';
 import {ComputeError} from './errors.js';
 import type {AnyKernel} from './kernel.js';
 import type {ComputeWorker, EngineChoice, EngineName, RangeResponse} from './worker.js';
@@ -247,11 +246,6 @@ export class TaskManager {
       return;
     }
     if ('fault' in response) {
-      if (response.why === 'rounds') {
-        this.settle(task, new ComputeError('LIMIT',
-          `Item ${response.fault} (from 0) repeats more than ${MAX_ROUNDS} times, which is too long for WebGPU.`, {item: response.fault}));
-        return;
-      }
       this.settle(task, new ComputeError('NUMERIC',
         `Item ${response.fault} (from 0) gives a value that is not a finite number, or compares one.`, {item: response.fault}));
       return;

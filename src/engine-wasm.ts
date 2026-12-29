@@ -339,7 +339,7 @@ export function createWasmEngine(kernel: AnyKernel): RunRange {
     try {
       map(count, start, 0, size, ...args, ...outer);
     } catch (error) {
-      if (error instanceof WebAssembly.RuntimeError) return {fault: start + (at.value as number), why: 'number'};
+      if (error instanceof WebAssembly.RuntimeError) return {fault: start + (at.value as number)};
       throw error;
     }
     return {values: new Float64Array(memory.buffer, size, count).slice()};

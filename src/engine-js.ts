@@ -22,7 +22,7 @@ export function createJsEngine({program, bindings}: Kernel): RunRange {
       try {
         results[at] = main(values);
       } catch (error) {
-        if (error === FAULT) return {fault: start + at, why: 'number'};
+        if (error === FAULT) return {fault: start + at};
         throw error;
       }
     }
