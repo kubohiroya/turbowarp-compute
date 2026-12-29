@@ -30,6 +30,7 @@ export interface ScratchApi {
 /** The part of the VM's runtime that is used here. */
 export interface RuntimeLike {
   on(event: string, listener: (...values: never[]) => void): void;
+  readonly targets: readonly {id: string; isOriginal?: boolean; blocks: {_blocks: SavedBlocks}}[];
   getTargetById(id: string): {
     id: string;
     blocks: {_blocks: SavedBlocks};

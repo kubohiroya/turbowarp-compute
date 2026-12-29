@@ -41,6 +41,8 @@ The function that receives the results runs like any other script. To draw thous
 
 Anything else is refused, and the error names the block: setting ordinary variables, lists, text, random numbers, sprites, calls that take JSON. So is a way through the function without `return`, and a thread variable that may be read before it is set.
 
+In TurboWarp Plus Editor, a function that is used for computing and cannot be converted gets a red "!" on the block in the way. Point at it to read why. Functions not used for computing get none, nor do those written by hand for the engine.
+
 ### Results
 
 - `auto` uses WebAssembly, or JavaScript where a page forbids WebAssembly. Both give exactly the same numbers. `engine of task` tells which one ran.
@@ -107,6 +109,7 @@ fn kernel(x: f32, by: f32) -> f32 { return x * by; }
 | i32, u32, f32 | i32, i32, f32 | i32, u32, f32 |
 | boolean | i32 (0 or 1) | bool |
 
+- To write a source of several lines in TurboWarp Plus Editor, click a text that has a line break, or press Shift+Enter while typing one that has none.
 - Run the block before starting a task, for example under the green flag. The blocks of the function are then used only by the engine `JavaScript`. Without `returns` in the definition, the function returns a number.
 - If the source is wrong, the error names its line and that engine refuses the function; it does not go back to the blocks.
 - WAT can have several functions, one of them named `$kernel`, all number instructions, `block`, `loop`, `if` and `br`. Imports, memory, tables, globals and SIMD are not available.
@@ -123,7 +126,7 @@ fn kernel(x: f32, by: f32) -> f32 { return x * by; }
 
 ## Load the extension
 
-Load it unsandboxed from `https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-compute@0.4.0/dist/compute.js`. WebGPU, variables and calls need 0.2.0 or newer, number types 0.3.0, buffers and handwritten functions 0.4.0.
+Load it unsandboxed from `https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-compute@0.5.0/dist/compute.js`. WebGPU, variables and calls need 0.2.0 or newer, number types 0.3.0, buffers and handwritten functions 0.4.0, marks in the editor 0.5.0.
 
 ## Block reference
 

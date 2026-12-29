@@ -1,6 +1,6 @@
 # 関数を Wasm・WebGPU で実行するタスクマネージャの設計
 
-基準：2026-12-29、compute 0.4.0、named-functions 0.22.0。**段階0〜3は実装済み**、段階4（エディターでの表示と編集）は未着手（[段階](#段階)）。ブロックの説明は [README](../README.ja.md)。
+基準：2026-12-29、compute 0.5.0、named-functions 0.22.0。**段階0〜3は実装済み**、段階4は、変換できない理由を知らせる口まで実装済み（[段階](#段階)）。ブロックの説明は [README](../README.ja.md)。
 
 ## 作るもの
 
@@ -156,7 +156,7 @@ fn kernel(value: f32, delta: f32) -> f32 {
 }
 ```
 
-- **指定のしかた**　ブロック `関数 [名前] を [WAT・WGSL] で実装 [ソース]` を実行すると、作品を閉じるまで有効になる。ソースはブロックの入力なので、SB3 にそのまま残る。複数行の編集画面は段階4で足す。
+- **指定のしかた**　ブロック `関数 [名前] を [WAT・WGSL] で実装 [ソース]` を実行すると、作品を閉じるまで有効になる。ソースはブロックの入力なので、SB3 にそのまま残る。Plus Editor では、文字の入力欄に改行のある文字が入っていれば、複数行の編集画面が開く（入力中の Shift+Enter でも開く）。
 - **WAT の変換**　自前の小さなアセンブラー（[`src/wat.ts`](../src/wat.ts)）で変換する。wabt（展開時 5.6 MB）を編集時に読み込む案はやめた。数の関数に限れば命令は約150個で足り、ネットワークも変換結果の保存も要らないため。型の検査はブラウザーの WebAssembly に任せる。
 - **制限**　WAT は import・メモリ・表・グローバル変数を許さない。WGSL は属性・バインディング・`compute_` で始まる名前を許さない。エラーには利用者のソースの行番号を付ける。
 - **型**　引数と戻り値は関数の定義に合わせる。違えば開始前に断る。
@@ -227,7 +227,7 @@ queued → running → done
 | **turbowarp-compute**（MPL-2.0） | 変換器、Worker、タスクマネージャ、ブロック、文言、試験 |
 | turbowarp-named-functions | 口を1つ足す（下記）。計算への依存は持たせない |
 | turbowarp-parallel | 当面そのまま。仕組みを見せる教材なので、置き換えは別に判断する |
-| turbowarp-plus-editor-code-views | 段階4：変換できないブロックの印、手書きソースの編集画面 |
+| turbowarp-plus-editor-code-views | 段階4：変換できないブロックの印。複数行の編集は、文字の入力欄にすでにある画面を使う |
 | turbowarp-plus-editor | 版の固定と結線だけ |
 | Scratch GUI・scratch-vm のフォーク | 変更なし |
 
@@ -253,6 +253,22 @@ interface FunctionCallsPort {
 ```
 
 `call` が要るのは、いまの `CallOptions` が呼び出し元のスレッドでしかスプライトを指定できず、コールバックの時点ではそのスレッドが終わっているため。
+
+compute は、変換できないブロックを知らせる口を runtime に置く（[`src/conversion-notes.ts`](../src/conversion-notes.ts)）。エディターは印を描くだけで、対象の選び方と文言は compute が持つ。
+
+```ts
+Symbol.for('@kubohiroya/turbowarp-compute/conversion-notes/v1')
+
+interface ConversionNotesPort {
+  /** そのスプライトのブロックに付ける説明 */
+  notes(targetId: string, locale: string): readonly {blockId: string; message: string}[];
+}
+```
+
+- **対象**　計算のブロックが、直接入力した名前で使う関数だけ。計算に使わない関数には、変換できなくても印を付けない。
+- **手書き版**　作品のどこかに、その実行先の言語で実装するブロックがあれば対象から外す。
+- **場所**　原因のブロック。引数や戻り値の型が原因なら関数のハット。呼び出した先の関数が原因なら、その中のブロック。
+- **数**　1つの関数につき、最初に見つかった1か所。直すと次が出る。
 
 ## 段階
 

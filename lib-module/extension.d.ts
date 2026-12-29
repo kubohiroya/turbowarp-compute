@@ -103,6 +103,7 @@ export declare class ComputeExtension implements TurboWarpExtension {
     /** The outcome of a task that is done, in the buffer if there is one. */
     private keep;
     private callBack;
+    private conversionNotes;
     private sourceOf;
     private convert;
     /** A variable that holds a number, as a number or as typed text. */

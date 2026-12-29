@@ -3,6 +3,7 @@ import definitions from './block-definitions.json' with {type: 'json'};
 import {Buffers, MAX_BUFFER} from './buffers.js';
 import {checkWat} from './engine-wasm.js';
 import {checkWgsl} from './engine-wgsl.js';
+import {CONVERSION_NOTES_PORT, noteText, readUses, type ConversionNote, type ConversionNotesPort} from './conversion-notes.js';
 import {ComputeError} from './errors.js';
 import {CALL_BLOCKS_PORT, FUNCTION_CALLS_PORT, type FunctionCallsPort, type FunctionSource} from './function-port.js';
 import {bindArguments, MAX_ITEMS, readCount, readGiven, readItems, type GivenItems} from './input.js';
@@ -71,6 +72,10 @@ export class ComputeExtension implements TurboWarpExtension {
   public constructor(private readonly scratch: ScratchApi, manager?: TaskManager) {
     this.manager = manager ?? new TaskManager({createWorker: makeWorker});
     this.runtime = scratch.vm?.runtime;
+    if (this.runtime) {
+      const notes: ConversionNotesPort = {notes: (targetId, locale) => this.conversionNotes(targetId, locale)};
+      (this.runtime as unknown as Record<symbol, unknown>)[CONVERSION_NOTES_PORT] = notes;
+    }
     // The green flag, the stop button and loading another project all stop everything first.
     this.runtime?.on('PROJECT_STOP_ALL', () => this.manager.cancelAll('The project was stopped.'));
     this.runtime?.on('RUNTIME_DISPOSED', () => {
@@ -405,6 +410,28 @@ export class ComputeExtension implements TurboWarpExtension {
     port.call(callee, args, targetId).catch((error: unknown) => {
       this.error = `The function to call afterwards failed: ${error instanceof Error ? error.message : String(error)}`;
     });
+  }
+
+  private conversionNotes(targetId: string, locale: string): ConversionNote[] {
+    const notes = new Map<string, ConversionNote>();
+    if (!this.runtime || !this.port()) return [];
+    const originals = this.runtime.targets.filter(({isOriginal}) => isOriginal !== false);
+    for (const {callee, targetId: from} of readUses(originals, extensionConfig.id)) {
+      let source: FunctionSource | undefined;
+      try {
+        source = this.port()?.resolve(callee, from);
+        if (source) this.convert(callee, from);
+      } catch (error) {
+        // A definition that Named Functions itself refuses is for that extension to report.
+        if (!source || !(error instanceof ComputeError)) continue;
+        // What is wrong with a definition as a whole is said at its hat.
+        const place = error.place.blockId && error.place.targetId ? error.place : source;
+        if (place.targetId === targetId && !notes.has(place.blockId!)) {
+          notes.set(place.blockId!, {blockId: place.blockId!, message: noteText(callee, error, locale)});
+        }
+      }
+    }
+    return [...notes.values()];
   }
 
   private sourceOf(name: unknown, targetId: string): FunctionSource {
