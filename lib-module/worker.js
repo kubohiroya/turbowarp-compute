@@ -2,11 +2,12 @@ import { expose, transfer } from 'comlink';
 import { createGpuEngine, EngineError } from './engine-gpu.js';
 import { createJsEngine } from './engine-js.js';
 import { createWasmEngine } from './engine-wasm.js';
+import { isHandwritten } from './ir.js';
 /** Plain functions, so tests can use them without a Worker. */
 export function createComputeWorker() {
     const ready = new Map();
     return {
-        async run({ id, prepare, range }) {
+        async run({ id, prepare, range, limitMs }) {
             let kernel = ready.get(id);
             if (!kernel) {
                 if (!prepare)
@@ -17,7 +18,7 @@ export function createComputeWorker() {
             const before = performance.now();
             let result;
             try {
-                result = await kernel.run(range);
+                result = await kernel.run(range, limitMs);
             }
             catch (error) {
                 if (!(error instanceof EngineError))
@@ -32,6 +33,8 @@ export function createComputeWorker() {
 function start(kernel, choice) {
     if (choice === 'webgpu')
         return { engine: 'webgpu', run: createGpuEngine(kernel) };
+    if (isHandwritten(kernel.program))
+        return { engine: 'wasm', run: createWasmEngine(kernel) };
     if (choice !== 'js') {
         try {
             return { engine: 'wasm', run: createWasmEngine(kernel) };

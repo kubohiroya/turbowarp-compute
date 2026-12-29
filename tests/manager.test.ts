@@ -152,6 +152,44 @@ describe('the task manager', () => {
     expect(await next.settled).toMatchObject({state: 'done', values: Float64Array.of(4)});
   });
 
+  it('leaves the time to the Worker of the GPU, and ends it only if it does not answer', async () => {
+    let time = 0;
+    const to = manager({automatic: false, now: () => time});
+    const patient = submit(to, {...items(1), engine: 'webgpu', timeoutMs: 5000});
+    time = 2000;
+    await asked(0);
+    expect(FakeWorker.all[0]!.asked[0]!.request.limitMs).toBe(5000);
+    FakeWorker.all[0]!.asked[0]!.answer({failed: 'TIMEOUT', message: 'late', engine: 'webgpu', ms: 1});
+    expect(await patient.settled).toMatchObject({error: {code: 'TIMEOUT', message: 'The task did not finish within 5 seconds.'}});
+    expect(FakeWorker.all[0]!.terminated).toBe(false);
+
+    // The time counts for the whole task, not for each range.
+    const {settled} = submit(to, {kernel: kernel(1), input: {count: 20000}, args: [], engine: 'webgpu', timeoutMs: 5000});
+    await asked(0, 2);
+    time = 5000;
+    FakeWorker.all[0]!.asked[1]!.answer({values: new Float64Array(10000), engine: 'webgpu', ms: 1});
+    await asked(0, 3);
+    expect(FakeWorker.all[0]!.asked[2]!.request.limitMs).toBe(2000);
+    const silent = submit(to, {...items(1), engine: 'webgpu', timeoutMs: 50});
+    FakeWorker.all[0]!.asked[2]!.answer({values: new Float64Array(10000), engine: 'webgpu', ms: 1});
+    expect(await settled).toMatchObject({state: 'done'});
+    await asked(0, 4);
+    expect(await silent.settled).toMatchObject({error: {code: 'TIMEOUT'}});
+    expect(FakeWorker.all[0]!.terminated).toBe(true);
+  });
+
+  it('sets no time for 0, and none that a timer cannot keep', async () => {
+    const to = manager({automatic: false, workers: 1});
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    const free = submit(to, {...items(1), timeoutMs: 0}), long = submit(to, {...items(1), timeoutMs: Infinity});
+    await asked(0); FakeWorker.all[0]!.asked[0]!.answer();
+    await asked(0, 2); FakeWorker.all[0]!.asked[1]!.answer();
+    expect([(await free.settled).state, (await long.settled).state]).toEqual(['done', 'done']);
+    const waits = timers.mock.calls.map(([, ms]) => ms ?? 0);
+    timers.mockRestore();
+    expect(waits.filter((ms) => ms > 1e6)).toEqual([2 ** 31 - 1001]);
+  });
+
   it('tells a Worker that cannot start from one that stopped', async () => {
     const to = manager({automatic: false, workers: 1});
     const first = submit(to, items(1));
@@ -201,13 +239,6 @@ describe('the task manager', () => {
     expect(await gpu.settled).toMatchObject({state: 'failed', error: {code: 'DEVICE_LOST', message: 'gone'}, stats: {engine: 'webgpu'}});
     await asked(0, 2); FakeWorker.all[0]!.asked[1]!.answer({values: Float64Array.of(12), engine: 'webgpu', ms: 1});
     expect(await also.settled).toMatchObject({state: 'done', values: Float64Array.of(12)});
-  });
-
-  it('names the item that repeats too often for the GPU', async () => {
-    const to = manager({automatic: false});
-    const {settled} = submit(to, {...items(1), engine: 'webgpu'});
-    await asked(0); FakeWorker.all[0]!.asked[0]!.answer({fault: 0, why: 'rounds', engine: 'webgpu', ms: 1});
-    expect(await settled).toMatchObject({error: {code: 'LIMIT', place: {item: 0}}});
   });
 
   it('refuses more tasks than it can hold', () => {

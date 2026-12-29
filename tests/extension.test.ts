@@ -5,6 +5,7 @@ import {ComputeError} from '../src/errors.js';
 import {createJsEngine} from '../src/engine-js.js';
 import {ComputeExtension} from '../src/extension.js';
 import {CALL_BLOCKS_PORT, FUNCTION_CALLS_PORT, type FunctionSource, type SavedBlocks} from '../src/function-port.js';
+import type {Kernel} from '../src/kernel.js';
 import {japaneseLabels} from '../src/japanese-labels.js';
 import type {TaskCallbacks, TaskManager, TaskOutcome, TaskRequest} from '../src/manager.js';
 import type {ScratchApi} from '../src/runtime-api.js';
@@ -35,7 +36,7 @@ function finish(index = submitted.length - 1, failure?: ComputeError): void {
   if (failure) outcome = {state: failure.code === 'CANCELLED' ? 'cancelled' : 'failed', error: failure, stats};
   else {
     const count = 'items' in input ? input.items.length : input.count;
-    const result = createJsEngine(kernel)({start: 0, count, args, outer, ...('items' in input ? {items: input.items} : {})});
+    const result = createJsEngine(kernel as Kernel)({start: 0, count, args, outer, ...('items' in input ? {items: input.items} : {})});
     if (!('values' in result)) throw new Error('fault');
     outcome = {state: 'done', values: result.values, stats};
   }
@@ -148,7 +149,7 @@ describe('starting a task', () => {
     ['random', '[1]', '{}', 'NOT_CONVERTIBLE: This block cannot be converted (block b2, operator_random).'],
     ['texty', '[1]', '{}', 'NOT_CONVERTIBLE: texty is defined to return "string"'],
     ['scale', 'pear', '{}', 'INVALID_INPUT: The items must be JSON.'],
-    ['scale', '{}', '{}', 'INVALID_INPUT: The items must be a JSON array.'],
+    ['scale', '{}', '{}', 'INVALID_INPUT: The items must be a JSON array or a buffer.'],
     ['scale', '[1,"2"]', '{}', 'INVALID_INPUT: Item 1 (from 0) must be a number.'],
     ['big', '[1,2.5]', '{}', 'INVALID_INPUT: Item 1 (from 0) must be a whole number.'],
     ['scale', '[1]', '[]', 'INVALID_INPUT: The arguments must be a JSON object.'],
@@ -206,6 +207,112 @@ describe('starting a task', () => {
     expect(extension.lastError()).toContain('64 bits');
     start('wide', '[1]');
     expect(extension.lastError()).toBe('');
+  });
+
+  it('keeps numbers in buffers from one task to the next', () => {
+    const into = (FUNCTION: string, ITEMS: unknown, ARGS = '{}', BUFFER = 'out', ENGINE = 'auto') =>
+      extension.startInto({FUNCTION, ITEMS, ARGS, BUFFER, THEN: 'show', ENGINE}, util);
+    const item = (INDEX: number, BUFFER = 'out') => extension.bufferItem({BUFFER, INDEX});
+    into('scale', 200000, '{"by":2}');
+    expect(submitted[0]!.request.input).toEqual({count: 200000});
+    finish();
+    expect(calls.at(-1)!.args).toEqual({result: 'out', error: '', task: 1});
+    expect([extension.bufferLength({BUFFER: 'out'}), item(199999), item(200000), item(-1), item(0, 'none')]).toEqual([200000, 399998, '', '', '']);
+    into('scale', extension.buffer({BUFFER: 'out'}), '{"by":2}');
+    extension.replaceItem({BUFFER: 'out', INDEX: 1, VALUE: 5});
+    expect(item(1)).toBe(5);
+    finish();
+    expect([item(1), item(199999)]).toEqual([4, 799996]);
+    start('scale', extension.buffer({BUFFER: 'out'}), '{"by":2}');
+    expect(extension.lastError()).toContain('LIMIT: 200000 items are more than the 100000 a task without a buffer can take');
+    into('big', '[1,9]');
+    finish();
+    expect([item(0), item(1)]).toEqual([false, true]);
+    into('scale', 1048577, '{"by":2}');
+    expect(extension.lastError()).toContain('LIMIT');
+    into('scale', extension.buffer({BUFFER: 'none'}), '{"by":2}');
+    expect(extension.lastError()).toBe('INVALID_INPUT: There is no buffer none.');
+    expect(JSON.parse(extension.promiseInto({FUNCTION: 'scale', ITEMS: '[4]', ARGS: '{"by":2}', BUFFER: 'later', ENGINE: 'auto'}, util))).toEqual({$promise: 'p_1'});
+    finish();
+    extension.deleteBuffer({BUFFER: 'out'});
+    expect([extension.bufferLength({BUFFER: 'out'}), item(0, 'later')]).toEqual([0, 8]);
+    listeners.RUNTIME_DISPOSED!();
+    expect(extension.bufferLength({BUFFER: 'later'})).toBe(0);
+  });
+
+  it('starts tasks with the time limit that was set', () => {
+    const limit = (SECONDS: unknown) => { extension.setTimeLimit({SECONDS}); start('scale', '[1]', '{"by":2}'); return submitted.at(-1)!.request.timeoutMs; };
+    start('scale', '[1]', '{"by":2}');
+    expect([submitted[0]!.request.timeoutMs, limit(2.5), limit(0)]).toEqual([30000, 2500, 0]);
+    extension.setTimeLimit({SECONDS: -1});
+    expect(extension.lastError()).toBe('INVALID_INPUT: The time limit must be 0 or more seconds.');
+    listeners.RUNTIME_DISPOSED!();
+    start('scale', '[1]', '{"by":2}');
+    expect(submitted.at(-1)!.request.timeoutMs).toBe(30000);
+  });
+
+  it('fills buffers by hand, with numbers that fit', () => {
+    const fill = (NUMBERS: unknown, TYPE: string) => { extension.setBuffer({BUFFER: 'b', NUMBERS, TYPE}); return extension.lastError(); };
+    expect([fill('[1,-2]', 'i32'), extension.bufferItem({BUFFER: 'b', INDEX: 1})]).toEqual(['', -2]);
+    expect(fill('[1,-2]', 'u32')).toBe('INVALID_INPUT: Item 1 (from 0) is -2, which does not fit into u32.');
+    expect(fill('5', 'f64')).toBe('INVALID_INPUT: The items must be a JSON array or a buffer.');
+    extension.replaceItem({BUFFER: 'b', INDEX: 0, VALUE: 3.9});
+    expect(extension.bufferItem({BUFFER: 'b', INDEX: 0})).toBe(3);
+    start('big', extension.buffer({BUFFER: 'b'}));
+    finish();
+    expect(calls.at(-1)!.args).toMatchObject({result: [false, false]});
+    fill('[0.1]', 'f32');
+    extension.replaceItem({BUFFER: 'b', INDEX: 0, VALUE: 1e300});
+    expect([extension.lastError(), extension.bufferItem({BUFFER: 'b', INDEX: 0})]).toEqual(['INVALID_INPUT: 1e+300 does not fit into the buffer b.', Math.fround(0.1)]);
+  });
+
+  it('prefers handwritten functions, and refuses broken ones instead of using the blocks', () => {
+    const write = (FUNCTION: string, LANGUAGE: string, SOURCE: string) => { extension.implement({FUNCTION, LANGUAGE, SOURCE}, util); return extension.lastError(); };
+    const used = () => submitted.at(-1)!.request.kernel.program;
+    const wat = '(func (param $x f64) (param $by f64) (result f64) (f64.mul (local.get $x) (local.get $by)))';
+    const wgsl = 'fn kernel(x: f32, by: f32) -> f32 { return x * by; }';
+    expect([write('scale', 'wat', wat), write('scale', 'wgsl', wgsl)]).toEqual(['', '']);
+    for (const [engine, language] of [['auto', 'wat'], ['wasm', 'wat'], ['webgpu', 'wgsl'], ['js', undefined]] as const) {
+      start('scale', '[1]', '{"by":2}', 'show', engine);
+      expect((used() as {language?: string}).language, engine).toBe(language);
+    }
+    const count = submitted.length;
+    expect(write('scale', 'wat', '(func')).toBe('COMPILE: Line 1: This ( has no ).');
+    start('scale', '[1]', '{"by":2}');
+    expect([submitted.length, extension.lastError()]).toEqual([count, 'COMPILE: Line 1: This ( has no ).']);
+    expect(write('scale', 'wat', '')).toBe('');
+    start('scale', '[1]', '{"by":2}');
+    expect(used()).not.toHaveProperty('language');
+    expect(write('texty', 'wat', wat)).toContain('is defined to return "string"');
+    expect(write('scale', 'c', wat)).toBe('INVALID_INPUT: There is no language c.');
+    // A function without blocks has only what was written by hand.
+    define({...source({x: 'integer'}, 'odd'), returns: {type: 'boolean'}});
+    expect(write('odd', 'wgsl', 'fn kernel(x: f32) -> bool { return x % 2f == 1f; }')).toBe('');
+    start('odd', '[1]', '{}', 'show', 'webgpu');
+    expect(extension.lastError()).toBe('');
+    start('odd', '[1]');
+    expect(extension.lastError()).toContain('NOT_CONVERTIBLE');
+  });
+
+  it('compares an engine with the blocks', async () => {
+    const compare = async (TOLERANCE: number, change: (values: Float64Array) => void, failure?: ComputeError) => {
+      const answer = extension.compare({FUNCTION: 'scale', ITEMS: '[1,2,300]', ARGS: '{"by":2}', ENGINE: 'wasm', TOLERANCE}, util);
+      const [blocks, engine] = submitted.slice(-2);
+      expect([blocks!.request.engine, engine!.request.engine]).toEqual(['js', 'wasm']);
+      finish(submitted.length - 2);
+      if (failure) finish(submitted.length - 1, failure);
+      else {
+        const values = Float64Array.of(2, 4, 600);
+        change(values);
+        engine!.callbacks.onSettled({state: 'done', values, stats: {totalMs: 1, workMs: 1}});
+      }
+      return answer;
+    };
+    expect(await compare(0, () => {})).toBe('');
+    expect(JSON.parse(await compare(0, (values) => { values[2] = 600.5; }))).toEqual({item: 2, blocks: 600, engine: 600.5});
+    expect(await compare(0.001, (values) => { values[2] = 600.5; })).toBe('');
+    expect(JSON.parse(await compare(0, () => {}, new ComputeError('TIMEOUT', 'late')))).toEqual({error: 'TIMEOUT: Engine: late'});
+    expect(JSON.parse(await extension.compare({FUNCTION: 'random', ITEMS: '1', ARGS: '{}', ENGINE: 'wasm', TOLERANCE: 0}, util))).toHaveProperty('error');
   });
 
   it('refuses counts and engines that make no sense', () => {

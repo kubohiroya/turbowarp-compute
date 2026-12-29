@@ -1,8 +1,8 @@
 import { ComputeError } from './errors.js';
-import type { Kernel } from './kernel.js';
+import type { AnyKernel } from './kernel.js';
 import type { EngineChoice, EngineName } from './worker.js';
 export interface TaskRequest {
-    kernel: Kernel;
+    kernel: AnyKernel;
     /** Values of the items, or how many items there are when an item is its own number. Do not change it afterwards. */
     input: {
         items: Float64Array<ArrayBuffer>;
@@ -13,7 +13,7 @@ export interface TaskRequest {
     /** Values of the variables that the kernel reads. */
     outer?: readonly number[];
     engine: EngineChoice;
-    /** Counted from when the first range starts. Default 30 seconds. */
+    /** Counted from when the first range starts. 0 is no limit. Default 30 seconds. */
     timeoutMs?: number;
 }
 export interface TaskStats {

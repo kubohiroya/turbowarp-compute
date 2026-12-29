@@ -27,6 +27,40 @@
       ]
     },
     {
+      "opcode": "buffer",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "BUFFER",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
+      "opcode": "bufferItem",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "BUFFER",
+          "type": "STRING"
+        },
+        {
+          "id": "INDEX",
+          "type": "NUMBER"
+        }
+      ]
+    },
+    {
+      "opcode": "bufferLength",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "BUFFER",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
       "opcode": "canConvert",
       "blockType": "BOOLEAN",
       "arguments": [
@@ -47,6 +81,33 @@
       ]
     },
     {
+      "opcode": "compare",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "ARGS",
+          "type": "STRING"
+        },
+        {
+          "id": "ENGINE",
+          "type": "STRING",
+          "menu": "compared"
+        },
+        {
+          "id": "FUNCTION",
+          "type": "STRING"
+        },
+        {
+          "id": "ITEMS",
+          "type": "STRING"
+        },
+        {
+          "id": "TOLERANCE",
+          "type": "NUMBER"
+        }
+      ]
+    },
+    {
       "opcode": "convertNumber",
       "blockType": "REPORTER",
       "arguments": [
@@ -58,6 +119,35 @@
         {
           "id": "VALUE",
           "type": "NUMBER"
+        }
+      ]
+    },
+    {
+      "opcode": "deleteBuffer",
+      "blockType": "COMMAND",
+      "arguments": [
+        {
+          "id": "BUFFER",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
+      "opcode": "implement",
+      "blockType": "COMMAND",
+      "arguments": [
+        {
+          "id": "FUNCTION",
+          "type": "STRING"
+        },
+        {
+          "id": "LANGUAGE",
+          "type": "STRING",
+          "menu": "languages"
+        },
+        {
+          "id": "SOURCE",
+          "type": "STRING"
         }
       ]
     },
@@ -95,6 +185,33 @@
       ]
     },
     {
+      "opcode": "promiseInto",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "ARGS",
+          "type": "STRING"
+        },
+        {
+          "id": "BUFFER",
+          "type": "STRING"
+        },
+        {
+          "id": "ENGINE",
+          "type": "STRING",
+          "menu": "engines"
+        },
+        {
+          "id": "FUNCTION",
+          "type": "STRING"
+        },
+        {
+          "id": "ITEMS",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
       "opcode": "promiseItems",
       "blockType": "REPORTER",
       "arguments": [
@@ -118,6 +235,53 @@
       ]
     },
     {
+      "opcode": "replaceItem",
+      "blockType": "COMMAND",
+      "arguments": [
+        {
+          "id": "BUFFER",
+          "type": "STRING"
+        },
+        {
+          "id": "INDEX",
+          "type": "NUMBER"
+        },
+        {
+          "id": "VALUE",
+          "type": "NUMBER"
+        }
+      ]
+    },
+    {
+      "opcode": "setBuffer",
+      "blockType": "COMMAND",
+      "arguments": [
+        {
+          "id": "BUFFER",
+          "type": "STRING"
+        },
+        {
+          "id": "NUMBERS",
+          "type": "STRING"
+        },
+        {
+          "id": "TYPE",
+          "type": "STRING",
+          "menu": "numberTypes"
+        }
+      ]
+    },
+    {
+      "opcode": "setTimeLimit",
+      "blockType": "COMMAND",
+      "arguments": [
+        {
+          "id": "SECONDS",
+          "type": "NUMBER"
+        }
+      ]
+    },
+    {
       "opcode": "startCount",
       "blockType": "COMMAND",
       "arguments": [
@@ -136,6 +300,37 @@
         },
         {
           "id": "FUNCTION",
+          "type": "STRING"
+        },
+        {
+          "id": "THEN",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
+      "opcode": "startInto",
+      "blockType": "COMMAND",
+      "arguments": [
+        {
+          "id": "ARGS",
+          "type": "STRING"
+        },
+        {
+          "id": "BUFFER",
+          "type": "STRING"
+        },
+        {
+          "id": "ENGINE",
+          "type": "STRING",
+          "menu": "engines"
+        },
+        {
+          "id": "FUNCTION",
+          "type": "STRING"
+        },
+        {
+          "id": "ITEMS",
           "type": "STRING"
         },
         {
@@ -193,12 +388,20 @@
       "acceptReporters": false
     },
     {
+      "id": "compared",
+      "acceptReporters": true
+    },
+    {
       "id": "engines",
       "acceptReporters": true
     },
     {
       "id": "integerTypes",
       "acceptReporters": false
+    },
+    {
+      "id": "languages",
+      "acceptReporters": true
     },
     {
       "id": "numberTypes",

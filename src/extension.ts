@@ -1,15 +1,19 @@
 import {extensionConfig} from './config.js';
 import definitions from './block-definitions.json' with {type: 'json'};
+import {Buffers, MAX_BUFFER} from './buffers.js';
+import {checkWat} from './engine-wasm.js';
+import {checkWgsl} from './engine-wgsl.js';
 import {ComputeError} from './errors.js';
 import {CALL_BLOCKS_PORT, FUNCTION_CALLS_PORT, type FunctionCallsPort, type FunctionSource} from './function-port.js';
-import {bindArguments, readCount, readItems, type ItemRule, type TaskInput} from './input.js';
-import type {Program} from './ir.js';
+import {bindArguments, MAX_ITEMS, readCount, readGiven, readItems, type GivenItems} from './input.js';
+import type {Handwritten, Program} from './ir.js';
 import {isJapanese, japaneseLabels, japaneseMenuTexts} from './japanese-labels.js';
 import {BIT_OPERATIONS, lowerFunction, NUMBER_TYPES, type Lowered, type OuterVariable} from './lower.js';
-import {TaskManager, type TaskHandle, type TaskOutcome} from './manager.js';
+import {DEFAULT_TIMEOUT_MS, TaskManager, type TaskHandle, type TaskOutcome, type TaskRequest} from './manager.js';
 import {makeWorker} from './make-worker.js';
 import type {BlockUtility, RuntimeLike, ScratchApi, TurboWarpExtension} from './runtime-api.js';
 import {bitOperation, fit} from './scratch-math.js';
+import {handwritten} from './signature.js';
 import {checkSinglePrecision} from './single-precision.js';
 import type {EngineChoice} from './worker.js';
 
@@ -33,6 +37,10 @@ interface MenuDefinition {
 interface StartArgs {FUNCTION: unknown; ARGS: unknown; ENGINE: unknown}
 interface Items {ITEMS: unknown}
 interface Count {COUNT: unknown}
+interface Into {BUFFER: unknown}
+
+/** A handwritten source, or why it cannot be used. */
+type Implementation = {source: string} | {error: ComputeError};
 
 /** What the blocks can ask about a task. */
 interface TaskRecord {
@@ -53,6 +61,10 @@ export class ComputeExtension implements TurboWarpExtension {
   private readonly runtime: RuntimeLike | undefined;
   private readonly manager: TaskManager;
   private readonly tasks = new Map<number, TaskRecord>();
+  private readonly buffers = new Buffers();
+  /** By the hat of the function and the language. */
+  private readonly implementations = new Map<string, Implementation>();
+  private timeoutMs = DEFAULT_TIMEOUT_MS;
   private taskCount = 0;
   private error = '';
 
@@ -61,7 +73,12 @@ export class ComputeExtension implements TurboWarpExtension {
     this.runtime = scratch.vm?.runtime;
     // The green flag, the stop button and loading another project all stop everything first.
     this.runtime?.on('PROJECT_STOP_ALL', () => this.manager.cancelAll('The project was stopped.'));
-    this.runtime?.on('RUNTIME_DISPOSED', () => this.manager.release('The project was closed.'));
+    this.runtime?.on('RUNTIME_DISPOSED', () => {
+      this.manager.release('The project was closed.');
+      this.buffers.clear();
+      this.implementations.clear();
+      this.timeoutMs = DEFAULT_TIMEOUT_MS;
+    });
     this.runtime?.on('targetWasRemoved', (target: {id: string}) => {
       for (const task of this.tasks.values()) {
         if (task.targetId === target.id) task.handle?.cancel('The sprite that started the task is gone.');
@@ -96,19 +113,37 @@ export class ComputeExtension implements TurboWarpExtension {
   }
 
   public startItems(args: StartArgs & Items & {THEN: unknown}, util: BlockUtility): void {
-    this.startThenCall(args, (rule) => readItems(args.ITEMS, rule), false, util);
+    this.startThenCall(args, () => this.itemsOf(args), util);
   }
 
   public startCount(args: StartArgs & Count & {THEN: unknown}, util: BlockUtility): void {
-    this.startThenCall(args, () => readCount(this.scratch.Cast.toNumber(args.COUNT)), true, util);
+    this.startThenCall(args, () => this.countOf(args), util);
+  }
+
+  public startInto(args: StartArgs & Items & Into & {THEN: unknown}, util: BlockUtility): void {
+    this.startThenCall(args, () => readGiven(args.ITEMS, this.buffers), util, this.scratch.Cast.toString(args.BUFFER));
   }
 
   public promiseItems(args: StartArgs & Items, util: BlockUtility): string {
-    return this.startPromise(args, (rule) => readItems(args.ITEMS, rule), false, util);
+    return this.startPromise(args, () => this.itemsOf(args), util);
   }
 
   public promiseCount(args: StartArgs & Count, util: BlockUtility): string {
-    return this.startPromise(args, () => readCount(this.scratch.Cast.toNumber(args.COUNT)), true, util);
+    return this.startPromise(args, () => this.countOf(args), util);
+  }
+
+  public promiseInto(args: StartArgs & Items & Into, util: BlockUtility): string {
+    return this.startPromise(args, () => readGiven(args.ITEMS, this.buffers), util, this.scratch.Cast.toString(args.BUFFER));
+  }
+
+  private itemsOf({ITEMS}: Items): GivenItems {
+    const given = readGiven(ITEMS, this.buffers);
+    if ('count' in given) throw new ComputeError('INVALID_INPUT', 'The items must be a JSON array or a buffer.');
+    return given;
+  }
+
+  private countOf({COUNT}: Count): GivenItems {
+    return readCount(this.scratch.Cast.toNumber(COUNT));
   }
 
   public lastTask(): number | string {
@@ -143,6 +178,102 @@ export class ComputeExtension implements TurboWarpExtension {
     }
   }
 
+  public implement({FUNCTION, LANGUAGE, SOURCE}: {FUNCTION: unknown; LANGUAGE: unknown; SOURCE: unknown}, util: BlockUtility): void {
+    this.attempt(() => {
+      const language = this.scratch.Cast.toString(LANGUAGE);
+      if (language !== 'wat' && language !== 'wgsl') throw new ComputeError('INVALID_INPUT', `There is no language ${language}.`);
+      const source = this.sourceOf(FUNCTION, util.target.id);
+      const text = this.scratch.Cast.toString(SOURCE);
+      const key = implementationKey(source, language);
+      this.implementations.delete(key);
+      if (text.trim() === '') return;
+      try {
+        const program = handwritten(source, language, text);
+        if (language === 'wat') checkWat(program);
+        else checkWgsl(program);
+        this.implementations.set(key, {source: text});
+      } catch (error) {
+        // Kept, so that a start says so and does not quietly use the blocks.
+        if (error instanceof ComputeError) this.implementations.set(key, {error});
+        throw error;
+      }
+    });
+  }
+
+  /** Works the items out twice, from the blocks in JavaScript and with the engine, and reports where they differ first. */
+  public async compare(args: StartArgs & Items & {TOLERANCE: unknown}, util: BlockUtility): Promise<string> {
+    this.error = '';
+    const handles: TaskHandle[] = [];
+    try {
+      const engine = readEngine(this.scratch.Cast.toString(args.ENGINE));
+      const given = readGiven(args.ITEMS, this.buffers);
+      const requests = (['js', engine] as const).map((choice) => this.request({...args, ENGINE: choice}, given, util.target.id, MAX_BUFFER));
+      const [blocks, found] = await Promise.all(requests.map(({request}) => new Promise<Float64Array>((resolve, reject) => {
+        handles.push(this.manager.submit(request, {onSettled: (outcome) => {
+          if (outcome.state === 'done') resolve(outcome.values);
+          else reject(new ComputeError(outcome.error.code, `${request.engine === 'js' ? 'Blocks' : 'Engine'}: ${outcome.error.message}`));
+        }}));
+      }))) as [Float64Array, Float64Array];
+      const tolerance = Math.max(0, this.scratch.Cast.toNumber(args.TOLERANCE));
+      const item = blocks.findIndex((value, index) => Math.abs(value - found[index]!) > tolerance * Math.max(1, Math.abs(value)));
+      if (item < 0) return '';
+      const shown = (value: number) => (requests[0]!.program.result === 'bool' ? value === 1 : value);
+      return JSON.stringify({item, blocks: shown(blocks[item]!), engine: shown(found[item]!)});
+    } catch (error) {
+      for (const handle of handles) handle.cancel();
+      this.error = describe(error);
+      return JSON.stringify({error: this.error});
+    }
+  }
+
+  /** For the tasks that start from now on. */
+  public setTimeLimit({SECONDS}: {SECONDS: unknown}): void {
+    this.attempt(() => {
+      const seconds = this.scratch.Cast.toNumber(SECONDS);
+      if (seconds < 0) throw new ComputeError('INVALID_INPUT', 'The time limit must be 0 or more seconds.');
+      this.timeoutMs = seconds * 1000;
+    });
+  }
+
+  public setBuffer({BUFFER, NUMBERS, TYPE}: Into & {NUMBERS: unknown; TYPE: unknown}): void {
+    this.attempt(() => {
+      const type = NUMBER_TYPES[this.scratch.Cast.toString(TYPE) as keyof typeof NUMBER_TYPES] ?? 'num';
+      const input = readItems(this.itemsOf({ITEMS: NUMBERS}), {rule: 'number', type}, MAX_BUFFER);
+      if ('items' in input) this.buffers.set(this.scratch.Cast.toString(BUFFER), type, input.items);
+    });
+  }
+
+  public buffer({BUFFER}: Into): string {
+    return JSON.stringify({$buffer: this.scratch.Cast.toString(BUFFER)});
+  }
+
+  public bufferItem({BUFFER, INDEX}: Into & {INDEX: unknown}): number | boolean | string {
+    return this.buffers.item(this.scratch.Cast.toString(BUFFER), this.scratch.Cast.toNumber(INDEX));
+  }
+
+  public bufferLength({BUFFER}: Into): number {
+    return this.buffers.get(this.scratch.Cast.toString(BUFFER))?.numbers.length ?? 0;
+  }
+
+  public replaceItem({BUFFER, INDEX, VALUE}: Into & {INDEX: unknown; VALUE: unknown}): void {
+    this.attempt(() => this.buffers.replace(
+      this.scratch.Cast.toString(BUFFER), this.scratch.Cast.toNumber(INDEX), this.scratch.Cast.toNumber(VALUE)
+    ));
+  }
+
+  public deleteBuffer({BUFFER}: Into): void {
+    this.buffers.delete(this.scratch.Cast.toString(BUFFER));
+  }
+
+  private attempt(work: () => void): void {
+    this.error = '';
+    try {
+      work();
+    } catch (error) {
+      this.error = describe(error);
+    }
+  }
+
   public convertNumber({VALUE, TYPE}: {VALUE: unknown; TYPE: unknown}): number {
     return this.into(VALUE, TYPE);
   }
@@ -164,17 +295,17 @@ export class ComputeExtension implements TurboWarpExtension {
   }
 
   private startThenCall(
-    args: StartArgs & {THEN: unknown}, input: (rule: ItemRule) => TaskInput, counted: boolean, util: BlockUtility
+    args: StartArgs & {THEN: unknown}, input: () => GivenItems, util: BlockUtility, into?: string
   ): void {
     const callee = this.scratch.Cast.toString(args.THEN);
     const targetId = util.target.id;
-    void this.start(args, input, counted, targetId, (outcome, task) => {
-      if (outcome.state !== 'cancelled') this.callBack(callee, targetId, outcome, task);
+    this.start(args, input, into, targetId, (outcome, task) => {
+      if (outcome.state !== 'cancelled') this.callBack(callee, targetId, outcome, task, into);
     });
   }
 
   private startPromise(
-    args: StartArgs, input: (rule: ItemRule) => TaskInput, counted: boolean, util: BlockUtility
+    args: StartArgs, input: () => GivenItems, util: BlockUtility, into?: string
   ): string {
     const port = this.port();
     if (!port) {
@@ -182,7 +313,7 @@ export class ComputeExtension implements TurboWarpExtension {
       return '';
     }
     return JSON.stringify(port.adopt(new Promise((resolve, reject) => {
-      this.start(args, input, counted, util.target.id, (outcome) => {
+      this.start(args, input, into, util.target.id, (outcome) => {
         if (outcome.state === 'done') resolve(outcome.result);
         else reject(new Error(outcome.error));
       });
@@ -191,7 +322,7 @@ export class ComputeExtension implements TurboWarpExtension {
 
   /** Every start makes a task, also one that cannot run, so that its end is always reported the same way. */
   private start(
-    args: StartArgs, input: (rule: ItemRule) => TaskInput, counted: boolean, targetId: string,
+    args: StartArgs, input: () => GivenItems, into: string | undefined, targetId: string,
     settled: (outcome: Settled, task: TaskRecord) => void
   ): void {
     const task: TaskRecord = {id: ++this.taskCount, targetId, state: 'queued', progress: 0, engine: '', ms: 0, error: ''};
@@ -206,19 +337,14 @@ export class ComputeExtension implements TurboWarpExtension {
     };
     this.error = '';
     try {
-      const {source, program, outer: variables} = this.convert(args.FUNCTION, targetId);
-      const {bindings, args: values, itemRule} = bindArguments(source, program.params, args.ARGS, counted);
-      const engine = readEngine(this.scratch.Cast.toString(args.ENGINE));
-      const outer = variables.map((variable) => this.read(variable));
-      const items = input(itemRule);
-      if (engine === 'webgpu') checkSinglePrecision(program, items, values, outer, bindings);
-      task.handle = this.manager.submit({kernel: {program, bindings}, input: items, args: values, outer, engine}, {
+      const {request, program, source} = this.request(args, input(), targetId, into === undefined ? MAX_ITEMS : MAX_BUFFER);
+      task.handle = this.manager.submit(request, {
         onStarted: () => { task.state = 'running'; },
         onProgress: (done, total) => { task.progress = Math.floor((done / total) * 100); },
         onSettled: (outcome) => {
           task.engine = outcome.stats.engine ?? '';
           task.ms = Math.round(outcome.stats.totalMs * 10) / 10;
-          finish(outcome.state === 'done' ? results(outcome.values, program, source)
+          finish(outcome.state === 'done' ? this.keep(outcome.values, program, source, into)
             : {state: outcome.state, error: describe(outcome.error)});
         }
       });
@@ -228,12 +354,51 @@ export class ComputeExtension implements TurboWarpExtension {
     }
   }
 
-  private callBack(callee: string, targetId: string, outcome: Settled, task: TaskRecord): void {
+  private request(args: StartArgs, given: GivenItems, targetId: string, max: number): {
+    request: TaskRequest; program: Program | Handwritten; source: FunctionSource;
+  } {
+    const engine = readEngine(this.scratch.Cast.toString(args.ENGINE));
+    const {source, program, outer: variables} = this.programFor(args.FUNCTION, engine, targetId);
+    const {bindings, args: values, itemRule} = bindArguments(source, program.params, args.ARGS, 'count' in given);
+    const outer = variables.map((variable) => this.read(variable));
+    const input = readItems(given, itemRule, max);
+    if (engine === 'webgpu') checkSinglePrecision(program, input, values, outer, bindings);
+    return {request: {kernel: {program, bindings}, input, args: values, outer, engine, timeoutMs: this.timeoutMs}, program, source};
+  }
+
+  /** What was written by hand for the engine comes before the blocks. */
+  private programFor(name: unknown, engine: EngineChoice, targetId: string): {
+    source: FunctionSource; program: Program | Handwritten; outer: readonly OuterVariable[];
+  } {
+    const source = this.sourceOf(name, targetId);
+    const language = engine === 'webgpu' ? 'wgsl' : 'wat';
+    const written = engine === 'js' ? undefined : this.implementations.get(implementationKey(source, language));
+    if (!written) return this.convert(name, targetId);
+    if ('error' in written) throw written.error;
+    return {source, program: handwritten(source, language, written.source), outer: []};
+  }
+
+  /** The outcome of a task that is done, in the buffer if there is one. */
+  private keep(values: Float64Array, program: Program | Handwritten, source: FunctionSource, into: string | undefined): Settled {
+    const item = program.result !== 'bool' && source.returns?.type === 'integer' ? values.findIndex((value) => !Number.isInteger(value)) : -1;
+    if (item >= 0) {
+      return {state: 'failed', error: describe(new ComputeError('NUMERIC', `Item ${item} (from 0) gives ${values[item]}, not a whole number.`, {item}))};
+    }
+    if (into === undefined) return {state: 'done', result: program.result === 'bool' ? Array.from(values, (value) => value === 1) : [...values]};
+    try {
+      this.buffers.set(into, program.result, values);
+      return {state: 'done', result: into};
+    } catch (error) {
+      return {state: 'failed', error: describe(error)};
+    }
+  }
+
+  private callBack(callee: string, targetId: string, outcome: Settled, task: TaskRecord, into: string | undefined): void {
     const port = this.port();
     // A clone may have been deleted before a task that could not start was reported.
     if (!port || !this.runtime?.getTargetById(targetId)) return;
     const all: Record<string, unknown> = {
-      result: outcome.state === 'done' ? outcome.result : [], error: outcome.state === 'done' ? '' : outcome.error, task: task.id
+      result: outcome.state === 'done' ? outcome.result : into === undefined ? [] : '', error: outcome.state === 'done' ? '' : outcome.error, task: task.id
     };
     const declared = port.resolve(callee, targetId)?.parameters.properties ?? {};
     const args = Object.fromEntries(Object.entries(all).filter(([name]) => Object.hasOwn(declared, name)));
@@ -242,12 +407,18 @@ export class ComputeExtension implements TurboWarpExtension {
     });
   }
 
-  private convert(name: unknown, targetId: string): Lowered & {source: FunctionSource} {
+  private sourceOf(name: unknown, targetId: string): FunctionSource {
     const port = this.port();
     if (!port) throw noPort();
     const callee = this.scratch.Cast.toString(name);
     const source = port.resolve(callee, targetId);
     if (!source) throw new ComputeError('INVALID_INPUT', `There is no function ${callee} here.`);
+    return source;
+  }
+
+  private convert(name: unknown, targetId: string): Lowered & {source: FunctionSource} {
+    const source = this.sourceOf(name, targetId);
+    const port = this.port()!;
     const calls = (this.runtime as unknown as Record<symbol, {opcode: string} | undefined>)[CALL_BLOCKS_PORT];
     return {source, ...lowerFunction(source, {
       port, callOpcode: calls?.opcode, blocksOf: (id) => this.runtime?.getTargetById(id)?.blocks._blocks ?? {}
@@ -276,17 +447,10 @@ export class ComputeExtension implements TurboWarpExtension {
   }
 }
 
-type Settled = {state: 'done'; result: unknown[]} | {state: 'failed' | 'cancelled'; error: string};
+type Settled = {state: 'done'; result: unknown[] | string} | {state: 'failed' | 'cancelled'; error: string};
 
-function results(values: Float64Array, program: Program, source: FunctionSource): Settled {
-  if (program.result === 'bool') return {state: 'done', result: Array.from(values, (value) => value === 1)};
-  const item = source.returns?.type === 'integer' ? values.findIndex((value) => !Number.isInteger(value)) : -1;
-  if (item < 0) return {state: 'done', result: [...values]};
-  return {
-    state: 'failed',
-    error: describe(new ComputeError('NUMERIC', `Item ${item} (from 0) gives ${values[item]}, not a whole number.`, {item}))
-  };
-}
+/** Clones share the blocks of their sprite, and so what was written for them. */
+const implementationKey = ({blockId}: FunctionSource, language: Handwritten['language']) => `${language} ${blockId}`;
 
 function readEngine(value: string): EngineChoice {
   if (value === 'auto' || value === 'wasm' || value === 'js' || value === 'webgpu') return value;

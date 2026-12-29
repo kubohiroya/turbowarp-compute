@@ -71,20 +71,59 @@ Choose `WebGPU` for long work on many items; for little work, starting the GPU t
 
 - Numbers without a type have 32 bits, about 7 digits. Items, arguments, variables and constants that are whole numbers above 16,777,216, or too large, are refused at the start.
 - Where Scratch goes on with infinity or 0, such as after dividing by 0 or `sqrt` of -1, the task fails and names the item.
-- One item may go round its loops 100,000 times in all.
+- Loops have no limit, as is usual on a GPU. A loop that never ends cannot be stopped: the stop button and the time limit end the task, but the GPU may stay busy and slow down the screen. Quit the browser then.
 - It needs a browser with WebGPU and a page from HTTPS. Otherwise the task fails with `UNAVAILABLE`.
+
+### Number buffers
+
+Lists and JSON are slow for hundreds of thousands of numbers. A buffer keeps them outside the project, by name:
+
+```text
+start computing [height] for [1048576] arguments [{}] on [auto] into buffer [map] then call [next]
+number [5] (from 0) of buffer [map]
+start computing [smooth] for (buffer [map]) arguments [{}] on [auto] into buffer [map] then call [draw]
+```
+
+- The items are a JSON array, `buffer [name]`, or a count. Results of one task can be the items of the next.
+- A task takes a copy of its items, and the buffer changes only when the task is done.
+- A buffer holds up to 1,048,576 numbers, and all of them together 16,777,216. They are shared by all sprites and are not saved with the project.
+
+### Handwritten functions
+
+`implement function [f] in [WAT] as [...]` gives a function its own WebAssembly, and `[WGSL]` its own shader. Write only the function; memory, loops over the items and buffers are added. The parameters have the order and types of the definition.
+
+```wat
+(func (param $x f64) (param $by f64) (result f64)
+  (f64.mul (local.get $x) (local.get $by)))
+```
+
+```wgsl
+fn kernel(x: f32, by: f32) -> f32 { return x * by; }
+```
+
+| Definition | WAT | WGSL |
+|---|---|---|
+| number without a format | f64 | f32 |
+| i32, u32, f32 | i32, i32, f32 | i32, u32, f32 |
+| boolean | i32 (0 or 1) | bool |
+
+- Run the block before starting a task, for example under the green flag. The blocks of the function are then used only by the engine `JavaScript`. Without `returns` in the definition, the function returns a number.
+- If the source is wrong, the error names its line and that engine refuses the function; it does not go back to the blocks.
+- WAT can have several functions, one of them named `$kernel`, all number instructions, `block`, `loop`, `if` and `br`. Imports, memory, tables, globals and SIMD are not available.
+- WGSL can have helper functions, constants and structures, but no attributes or bindings, and no names beginning with `compute_`.
+- `first difference between the blocks of [f] and [engine]` checks a handwritten version against the blocks.
 
 ## Requirements and safety
 
 - The extension runs unsandboxed, because it reads the blocks of the function.
 - TurboWarp-Named-Functions 0.22.0 or newer must be in the project.
-- An array can have up to 100,000 items, 16 tasks can wait, and a task may take 30 seconds.
+- An array can have up to 100,000 items, a buffer 1,048,576; 16 tasks can wait, and a task may take 30 seconds unless `set time limit of tasks` says otherwise.
 - Only the `type` and `format` of an argument are checked, not other rules of its schema.
-- Handwritten WebAssembly or WGSL is planned but not available ([design, in Japanese](docs/design.ja.md)).
+- How it works: [design, in Japanese](docs/design.ja.md).
 
 ## Load the extension
 
-Load it unsandboxed from `https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-compute@0.3.0/dist/compute.js`. WebGPU, variables and calls need 0.2.0 or newer, number types 0.3.0.
+Load it unsandboxed from `https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-compute@0.4.0/dist/compute.js`. WebGPU, variables and calls need 0.2.0 or newer, number types 0.3.0, buffers and handwritten functions 0.4.0.
 
 ## Block reference
 
@@ -173,6 +212,136 @@ Stops a task. Its function in `then call` is not called; an `await` for it repor
 | Type | Command |
 | Opcode | `cancelTask` |
 | `TASK` | String, default: `` |
+
+### `set time limit of tasks to [SECONDS] seconds`
+
+Tasks that start afterwards, in any sprite, fail with `TIMEOUT` when they take longer, counted from when they begin to run. 0 is no limit. It is 30 seconds when a project is opened.
+
+| Property | Value |
+|---|---|
+| Type | Command |
+| Opcode | `setTimeLimit` |
+| `SECONDS` | Number, default: `30` |
+
+### `start computing [FUNCTION] for [ITEMS] arguments [ARGS] on [ENGINE] into buffer [BUFFER] then call [THEN]`
+
+Like the other start blocks, but keeps the results in a buffer, for up to 1,048,576 items. The items are a JSON array, `buffer [BUFFER]`, or a count, where every item is its own number from 0. The function to call afterwards gets the name of the buffer as `result`, or empty text after an error. The buffer changes only when the task is done.
+
+| Property | Value |
+|---|---|
+| Type | Command |
+| Opcode | `startInto` |
+| `FUNCTION` | String, default: `double` |
+| `ITEMS` | String, default: `1000` |
+| `ARGS` | String, default: `{}` |
+| `ENGINE` | String, default: `auto` |
+| `BUFFER` | String, default: `results` |
+| `THEN` | String, default: `show result` |
+
+### `start computing [FUNCTION] for [ITEMS] arguments [ARGS] on [ENGINE] into buffer [BUFFER]`
+
+Starts the same work and reports a promise for the name of the buffer, to use with the `await` blocks of Named Functions.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `promiseInto` |
+| `FUNCTION` | String, default: `double` |
+| `ITEMS` | String, default: `1000` |
+| `ARGS` | String, default: `{}` |
+| `ENGINE` | String, default: `auto` |
+| `BUFFER` | String, default: `results` |
+
+### `set buffer [BUFFER] to [NUMBERS] as [TYPE]`
+
+Fills a buffer with the numbers of a JSON array or a copy of another buffer. Every number has to fit into the type. Buffers are shared by all sprites and are not saved with the project.
+
+| Property | Value |
+|---|---|
+| Type | Command |
+| Opcode | `setBuffer` |
+| `BUFFER` | String, default: `numbers` |
+| `NUMBERS` | String, default: `[1,2,3]` |
+| `TYPE` | String, default: `f64` |
+
+### `buffer [BUFFER]`
+
+Names a buffer as the items of a start block, so that its numbers never become text.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `buffer` |
+| `BUFFER` | String, default: `numbers` |
+
+### `number [INDEX] (from 0) of buffer [BUFFER]`
+
+Reports one number, or true or false. Items are counted from 0, as in the functions. Empty text if there is none.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `bufferItem` |
+| `INDEX` | Number, default: `0` |
+| `BUFFER` | String, default: `results` |
+
+### `length of buffer [BUFFER]`
+
+Reports how many numbers a buffer has, 0 if there is no such buffer.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `bufferLength` |
+| `BUFFER` | String, default: `results` |
+
+### `replace number [INDEX] (from 0) of buffer [BUFFER] with [VALUE]`
+
+Changes one number, converted to the type of the buffer. A task that already started does not see it.
+
+| Property | Value |
+|---|---|
+| Type | Command |
+| Opcode | `replaceItem` |
+| `INDEX` | Number, default: `0` |
+| `BUFFER` | String, default: `numbers` |
+| `VALUE` | Number, default: `1` |
+
+### `delete buffer [BUFFER]`
+
+Frees the memory of a buffer.
+
+| Property | Value |
+|---|---|
+| Type | Command |
+| Opcode | `deleteBuffer` |
+| `BUFFER` | String, default: `results` |
+
+### `implement function [FUNCTION] in [LANGUAGE] as [SOURCE]`
+
+Gives a function a handwritten version: WAT for WebAssembly, WGSL for WebGPU. From then on it is used instead of the blocks by that engine, until the project is closed. Empty text removes it. After an error, which `last compute error` reports with its line, the engine refuses the function.
+
+| Property | Value |
+|---|---|
+| Type | Command |
+| Opcode | `implement` |
+| `FUNCTION` | String, default: `double` |
+| `LANGUAGE` | String, default: `wat` |
+| `SOURCE` | String, default: `(func (param $x f64) (result f64) (f64.mul (local.get $x) (f64.const 2)))` |
+
+### `first difference between the blocks of [FUNCTION] and [ENGINE] for [ITEMS] arguments [ARGS] tolerance [TOLERANCE]`
+
+Waits while the items are worked out twice: from the blocks in JavaScript, and with the engine, handwritten if there is such a version. Reports empty text if all results agree, otherwise JSON such as `{"item":3,"blocks":5,"engine":6}` or `{"error":"…"}`. The tolerance is relative for results larger than 1; use about 0.00001 for WebGPU with fractions.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `compare` |
+| `FUNCTION` | String, default: `double` |
+| `ITEMS` | String, default: `1000` |
+| `ARGS` | String, default: `{}` |
+| `ENGINE` | String, default: `wasm` |
+| `TOLERANCE` | Number, default: `0` |
 
 ### `convert [VALUE] to [TYPE]`
 

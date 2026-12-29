@@ -23,7 +23,7 @@ export function createJsEngine({ program, bindings }) {
             }
             catch (error) {
                 if (error === FAULT)
-                    return { fault: start + at, why: 'number' };
+                    return { fault: start + at };
                 throw error;
             }
         }

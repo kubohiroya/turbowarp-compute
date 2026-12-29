@@ -1,13 +1,14 @@
-import type { Program } from './ir.js';
+import type { Handwritten, Program } from './ir.js';
 /** Where each parameter of a program gets its value: the item, its number, or the arguments of the task. */
 export type Binding = 'item' | 'index' | {
     readonly arg: number;
 };
 /** A program and the way it is applied to every item. It is plain data, so a Worker can receive it. */
-export interface Kernel {
-    readonly program: Program;
+export interface Kernel<P extends Program | Handwritten = Program> {
+    readonly program: P;
     readonly bindings: readonly Binding[];
 }
+export type AnyKernel = Kernel<Program | Handwritten>;
 export interface Range {
     /** Number of the first item. */
     start: number;
@@ -19,15 +20,12 @@ export interface Range {
     /** Values from outside the function, read when the task started. */
     outer: readonly number[];
 }
-/**
- * Results of a range, or the item that stopped it: a number that cannot be used came up, or it went round
- * its loops too often for the engine.
- */
+/** Results of a range, or the item that stopped it, because a number that cannot be used came up. */
 export type RangeResult = {
     values: Float64Array<ArrayBuffer>;
 } | {
     fault: number;
-    why: 'number' | 'rounds';
 };
 export type RunRange = (range: Range) => RangeResult;
-export type RunRangeLater = (range: Range) => Promise<RangeResult>;
+/** Gives up by itself after `limitMs`, if there is one. */
+export type RunRangeLater = (range: Range, limitMs?: number) => Promise<RangeResult>;

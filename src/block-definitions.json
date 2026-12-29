@@ -146,6 +146,223 @@
       }
     },
     {
+      "opcode": "setTimeLimit",
+      "blockType": "COMMAND",
+      "text": "set time limit of tasks to [SECONDS] seconds",
+      "description": "Tasks that start afterwards, in any sprite, fail with `TIMEOUT` when they take longer, counted from when they begin to run. 0 is no limit. It is 30 seconds when a project is opened.",
+      "arguments": {
+        "SECONDS": {
+          "type": "NUMBER",
+          "defaultValue": "30"
+        }
+      }
+    },
+    {
+      "opcode": "startInto",
+      "blockType": "COMMAND",
+      "text": "start computing [FUNCTION] for [ITEMS] arguments [ARGS] on [ENGINE] into buffer [BUFFER] then call [THEN]",
+      "description": "Like the other start blocks, but keeps the results in a buffer, for up to 1,048,576 items. The items are a JSON array, `buffer [BUFFER]`, or a count, where every item is its own number from 0. The function to call afterwards gets the name of the buffer as `result`, or empty text after an error. The buffer changes only when the task is done.",
+      "arguments": {
+        "FUNCTION": {
+          "type": "STRING",
+          "defaultValue": "double"
+        },
+        "ITEMS": {
+          "type": "STRING",
+          "defaultValue": "1000"
+        },
+        "ARGS": {
+          "type": "STRING",
+          "defaultValue": "{}"
+        },
+        "ENGINE": {
+          "type": "STRING",
+          "defaultValue": "auto",
+          "menu": "engines"
+        },
+        "BUFFER": {
+          "type": "STRING",
+          "defaultValue": "results"
+        },
+        "THEN": {
+          "type": "STRING",
+          "defaultValue": "show result"
+        }
+      }
+    },
+    {
+      "opcode": "promiseInto",
+      "blockType": "REPORTER",
+      "text": "start computing [FUNCTION] for [ITEMS] arguments [ARGS] on [ENGINE] into buffer [BUFFER]",
+      "description": "Starts the same work and reports a promise for the name of the buffer, to use with the `await` blocks of Named Functions.",
+      "arguments": {
+        "FUNCTION": {
+          "type": "STRING",
+          "defaultValue": "double"
+        },
+        "ITEMS": {
+          "type": "STRING",
+          "defaultValue": "1000"
+        },
+        "ARGS": {
+          "type": "STRING",
+          "defaultValue": "{}"
+        },
+        "ENGINE": {
+          "type": "STRING",
+          "defaultValue": "auto",
+          "menu": "engines"
+        },
+        "BUFFER": {
+          "type": "STRING",
+          "defaultValue": "results"
+        }
+      }
+    },
+    {
+      "opcode": "setBuffer",
+      "blockType": "COMMAND",
+      "text": "set buffer [BUFFER] to [NUMBERS] as [TYPE]",
+      "description": "Fills a buffer with the numbers of a JSON array or a copy of another buffer. Every number has to fit into the type. Buffers are shared by all sprites and are not saved with the project.",
+      "arguments": {
+        "BUFFER": {
+          "type": "STRING",
+          "defaultValue": "numbers"
+        },
+        "NUMBERS": {
+          "type": "STRING",
+          "defaultValue": "[1,2,3]"
+        },
+        "TYPE": {
+          "type": "STRING",
+          "defaultValue": "f64",
+          "menu": "numberTypes"
+        }
+      }
+    },
+    {
+      "opcode": "buffer",
+      "blockType": "REPORTER",
+      "text": "buffer [BUFFER]",
+      "description": "Names a buffer as the items of a start block, so that its numbers never become text.",
+      "arguments": {
+        "BUFFER": {
+          "type": "STRING",
+          "defaultValue": "numbers"
+        }
+      }
+    },
+    {
+      "opcode": "bufferItem",
+      "blockType": "REPORTER",
+      "text": "number [INDEX] (from 0) of buffer [BUFFER]",
+      "description": "Reports one number, or true or false. Items are counted from 0, as in the functions. Empty text if there is none.",
+      "arguments": {
+        "INDEX": {
+          "type": "NUMBER",
+          "defaultValue": "0"
+        },
+        "BUFFER": {
+          "type": "STRING",
+          "defaultValue": "results"
+        }
+      }
+    },
+    {
+      "opcode": "bufferLength",
+      "blockType": "REPORTER",
+      "text": "length of buffer [BUFFER]",
+      "description": "Reports how many numbers a buffer has, 0 if there is no such buffer.",
+      "arguments": {
+        "BUFFER": {
+          "type": "STRING",
+          "defaultValue": "results"
+        }
+      }
+    },
+    {
+      "opcode": "replaceItem",
+      "blockType": "COMMAND",
+      "text": "replace number [INDEX] (from 0) of buffer [BUFFER] with [VALUE]",
+      "description": "Changes one number, converted to the type of the buffer. A task that already started does not see it.",
+      "arguments": {
+        "INDEX": {
+          "type": "NUMBER",
+          "defaultValue": "0"
+        },
+        "BUFFER": {
+          "type": "STRING",
+          "defaultValue": "numbers"
+        },
+        "VALUE": {
+          "type": "NUMBER",
+          "defaultValue": "1"
+        }
+      }
+    },
+    {
+      "opcode": "deleteBuffer",
+      "blockType": "COMMAND",
+      "text": "delete buffer [BUFFER]",
+      "description": "Frees the memory of a buffer.",
+      "arguments": {
+        "BUFFER": {
+          "type": "STRING",
+          "defaultValue": "results"
+        }
+      }
+    },
+    {
+      "opcode": "implement",
+      "blockType": "COMMAND",
+      "text": "implement function [FUNCTION] in [LANGUAGE] as [SOURCE]",
+      "description": "Gives a function a handwritten version: WAT for WebAssembly, WGSL for WebGPU. From then on it is used instead of the blocks by that engine, until the project is closed. Empty text removes it. After an error, which `last compute error` reports with its line, the engine refuses the function.",
+      "arguments": {
+        "FUNCTION": {
+          "type": "STRING",
+          "defaultValue": "double"
+        },
+        "LANGUAGE": {
+          "type": "STRING",
+          "defaultValue": "wat",
+          "menu": "languages"
+        },
+        "SOURCE": {
+          "type": "STRING",
+          "defaultValue": "(func (param $x f64) (result f64) (f64.mul (local.get $x) (f64.const 2)))"
+        }
+      }
+    },
+    {
+      "opcode": "compare",
+      "blockType": "REPORTER",
+      "text": "first difference between the blocks of [FUNCTION] and [ENGINE] for [ITEMS] arguments [ARGS] tolerance [TOLERANCE]",
+      "description": "Waits while the items are worked out twice: from the blocks in JavaScript, and with the engine, handwritten if there is such a version. Reports empty text if all results agree, otherwise JSON such as `{\"item\":3,\"blocks\":5,\"engine\":6}` or `{\"error\":\"…\"}`. The tolerance is relative for results larger than 1; use about 0.00001 for WebGPU with fractions.",
+      "arguments": {
+        "FUNCTION": {
+          "type": "STRING",
+          "defaultValue": "double"
+        },
+        "ITEMS": {
+          "type": "STRING",
+          "defaultValue": "1000"
+        },
+        "ARGS": {
+          "type": "STRING",
+          "defaultValue": "{}"
+        },
+        "ENGINE": {
+          "type": "STRING",
+          "defaultValue": "wasm",
+          "menu": "compared"
+        },
+        "TOLERANCE": {
+          "type": "NUMBER",
+          "defaultValue": "0"
+        }
+      }
+    },
+    {
       "opcode": "convertNumber",
       "blockType": "REPORTER",
       "text": "convert [VALUE] to [TYPE]",
@@ -264,6 +481,32 @@
         "XOR",
         "<<",
         ">>"
+      ]
+    },
+    "languages": {
+      "acceptReporters": true,
+      "items": [
+        {
+          "text": "WAT",
+          "value": "wat"
+        },
+        {
+          "text": "WGSL",
+          "value": "wgsl"
+        }
+      ]
+    },
+    "compared": {
+      "acceptReporters": true,
+      "items": [
+        {
+          "text": "WebAssembly",
+          "value": "wasm"
+        },
+        {
+          "text": "WebGPU",
+          "value": "webgpu"
+        }
       ]
     }
   }

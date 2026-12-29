@@ -1,6 +1,7 @@
+import type {Buffers, NumberBuffer} from './buffers.js';
 import {ComputeError} from './errors.js';
 import type {FunctionSource} from './function-port.js';
-import {isInteger, type Program, type ValueType} from './ir.js';
+import {isInteger, type Signature, type ValueType} from './ir.js';
 import type {Binding} from './kernel.js';
 import {ruleOf} from './lower.js';
 import {fit} from './scratch-math.js';
@@ -33,7 +34,7 @@ function parse(value: unknown, what: string): unknown {
  * number, in the order of the definition.
  */
 export function bindArguments(
-  source: FunctionSource, params: Program['params'], text: unknown, counted: boolean
+  source: FunctionSource, params: Signature['params'], text: unknown, counted: boolean
 ): {bindings: Binding[]; args: number[]; itemRule: ItemRule} {
   const values = parse(text, 'The arguments');
   if (typeof values !== 'object' || values === null || Array.isArray(values)) throw invalid('The arguments must be a JSON object.');
@@ -41,7 +42,7 @@ export function bindArguments(
   for (const name of Object.keys(given)) {
     if (!params.some((param) => param.name === name)) throw invalid(`${source.name} has no argument ${name}.`);
   }
-  const ruled = ({name, type}: Program['params'][number]): ItemRule => ({rule: ruleOf(source, name), type});
+  const ruled = ({name, type}: Signature['params'][number]): ItemRule => ({rule: ruleOf(source, name), type});
   const args: number[] = [];
   const free = params.filter(({name}) => !Object.hasOwn(given, name));
   if (free.length < 1 || free.length > 2) {
@@ -57,21 +58,44 @@ export function bindArguments(
   return {bindings, args, itemRule: ruled(free[0]!)};
 }
 
-export function readItems(value: unknown, rule: ItemRule): TaskInput {
-  const list = parse(value, 'The items');
-  if (!Array.isArray(list)) throw invalid('The items must be a JSON array.');
-  limit(list.length);
-  return {items: Float64Array.from(list, (item, index) => toNumber(item, rule, `Item ${index} (from 0)`, index))};
+/** What a block was given as its items: a list, a buffer, or how many there are when an item is its own number. */
+export type GivenItems = {list: unknown[]} | {buffer: NumberBuffer} | {count: number};
+
+export function readGiven(value: unknown, buffers: Buffers): GivenItems {
+  const given = parse(value, 'The items');
+  if (Array.isArray(given)) {
+    limit(given.length, MAX_ITEMS);
+    return {list: given};
+  }
+  if (typeof given === 'number') return readCount(given);
+  const name = (given as {$buffer?: unknown} | null)?.$buffer;
+  if (typeof name !== 'string') throw invalid('The items must be a JSON array or a buffer.');
+  const buffer = buffers.get(name);
+  if (!buffer) throw invalid(`There is no buffer ${name}.`);
+  return {buffer};
 }
 
-export function readCount(value: number): TaskInput {
+export function readCount(value: number): {count: number} {
   if (!Number.isInteger(value) || value < 0) throw invalid('The count must be a whole number, 0 or more.');
-  limit(value);
   return {count: value};
 }
 
-function limit(count: number): void {
-  if (count > MAX_ITEMS) throw new ComputeError('LIMIT', `${count} items are more than the ${MAX_ITEMS} a task can take.`);
+/** Checks the items and copies them, so that later changes do not reach the task. */
+export function readItems(given: GivenItems, rule: ItemRule, max: number): TaskInput {
+  if ('count' in given) {
+    limit(given.count, max);
+    return given;
+  }
+  const what = (index: number) => `Item ${index} (from 0)`;
+  if ('list' in given) return {items: Float64Array.from(given.list, (item, index) => toNumber(item, rule, what(index), index))};
+  const {type, numbers} = given.buffer;
+  limit(numbers.length, max);
+  if (type === rule.type && (rule.rule !== 'integer' || type !== 'num')) return {items: Float64Array.from(numbers)};
+  return {items: Float64Array.from(numbers, (item, index) => toNumber(type === 'bool' ? item === 1 : item, rule, what(index), index))};
+}
+
+function limit(count: number, max: number): void {
+  if (count > max) throw new ComputeError('LIMIT', `${count} items are more than the ${max} a task ${max === MAX_ITEMS ? 'without a buffer ' : ''}can take.`);
 }
 
 function toNumber(value: unknown, {rule, type}: ItemRule, what: string, item?: number): number {

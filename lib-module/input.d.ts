@@ -1,5 +1,6 @@
+import type { Buffers, NumberBuffer } from './buffers.js';
 import type { FunctionSource } from './function-port.js';
-import { type Program, type ValueType } from './ir.js';
+import { type Signature, type ValueType } from './ir.js';
 import type { Binding } from './kernel.js';
 /** Arrays travel as JSON text on the main thread, which larger ones would hold up. */
 export declare const MAX_ITEMS = 100000;
@@ -17,10 +18,22 @@ export type TaskInput = {
  * Gives every parameter its source: a value of the arguments or, for those left out, the item and then its
  * number, in the order of the definition.
  */
-export declare function bindArguments(source: FunctionSource, params: Program['params'], text: unknown, counted: boolean): {
+export declare function bindArguments(source: FunctionSource, params: Signature['params'], text: unknown, counted: boolean): {
     bindings: Binding[];
     args: number[];
     itemRule: ItemRule;
 };
-export declare function readItems(value: unknown, rule: ItemRule): TaskInput;
-export declare function readCount(value: number): TaskInput;
+/** What a block was given as its items: a list, a buffer, or how many there are when an item is its own number. */
+export type GivenItems = {
+    list: unknown[];
+} | {
+    buffer: NumberBuffer;
+} | {
+    count: number;
+};
+export declare function readGiven(value: unknown, buffers: Buffers): GivenItems;
+export declare function readCount(value: number): {
+    count: number;
+};
+/** Checks the items and copies them, so that later changes do not reach the task. */
+export declare function readItems(given: GivenItems, rule: ItemRule, max: number): TaskInput;

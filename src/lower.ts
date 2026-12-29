@@ -79,6 +79,18 @@ export function parametersOf(source: Pick<FunctionSource, 'name' | 'parameters'>
   });
 }
 
+/** The type of the number that a definition promises, if it names one. */
+export function returnTypeOf(source: Pick<FunctionSource, 'name' | 'returns'>): NumberType | undefined {
+  const returned = formatOf(source.returns, `The result of ${source.name}`);
+  return returned && NUMBER_TYPES[returned];
+}
+
+/** Whether the definition asks for 64 bits somewhere. */
+export function wantsDouble({parameters, returns}: Pick<FunctionSource, 'parameters' | 'returns'>): boolean {
+  const rules = Object.values((parameters.properties ?? {}) as Record<string, {format?: unknown}>);
+  return [...rules, returns].some((rule) => rule?.format === 'double');
+}
+
 /** The JSON Schema type of an argument. */
 export function ruleOf(source: Pick<FunctionSource, 'parameters'>, name: string): string {
   return String((source.parameters.properties as Record<string, {type?: unknown}>)[name]?.type);
@@ -113,10 +125,8 @@ class Lowering {
 
   public constructor(private readonly source: FunctionSource, private readonly shared: Shared) {
     this.params = parametersOf(source);
-    const returned = formatOf(source.returns, `The result of ${source.name}`);
-    this.promised = returned && NUMBER_TYPES[returned];
-    const rules = Object.values((source.parameters.properties ?? {}) as Record<string, {format?: unknown}>);
-    if (returned === 'f64' || rules.some((rule) => rule?.format === 'double')) shared.double = true;
+    this.promised = returnTypeOf(source);
+    if (wantsDouble(source)) shared.double = true;
     this.blocks = shared.project.blocksOf(source.targetId);
     this.port = shared.project.port;
   }

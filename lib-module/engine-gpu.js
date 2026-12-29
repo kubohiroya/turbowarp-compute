@@ -1,4 +1,5 @@
 import { compileWgsl, WORKGROUP_SIZE } from './engine-wgsl.js';
+import { isHandwritten } from './ir.js';
 /** What keeps an engine from working at all. Plain classes, as the Worker sends only the two texts. */
 export class EngineError extends Error {
     constructor(code, message) {
@@ -7,18 +8,24 @@ export class EngineError extends Error {
     }
 }
 const NO_FAULT = 0xffffffff;
-const FAULTS_SIZE = 8;
+const FAULT_SIZE = 4;
 let current;
 /** One device for the whole Worker, asked for again after it was lost. */
 function acquireDevice() {
     current ?? (current = requestDevice().then((device) => {
-        void device.lost.then(() => { current = undefined; });
+        void device.lost.then(() => forget(asked));
         return device;
     }, (error) => {
-        current = undefined;
+        forget(asked);
         throw error;
     }));
+    const asked = current;
     return current;
+}
+/** Another device may have been asked for since. */
+function forget(asked) {
+    if (current === asked)
+        current = undefined;
 }
 async function requestDevice() {
     // Also missing on a page that did not come over HTTPS.
@@ -37,13 +44,13 @@ async function requestDevice() {
 export function createGpuEngine(kernel) {
     const code = compileWgsl(kernel);
     let prepared;
-    return async (range) => {
+    const attempt = async (range) => {
         if (range.count === 0)
             return { values: new Float64Array(0) };
         const device = await acquireDevice();
         try {
             if (prepared?.device !== device)
-                prepared = await compile(device, code);
+                prepared = await compile(device, code, isHandwritten(kernel.program) ? kernel.program.source.split('\n').length : 0);
             return await run(prepared, kernel, range);
         }
         catch (error) {
@@ -53,8 +60,10 @@ export function createGpuEngine(kernel) {
             throw error instanceof EngineError ? error : new EngineError('UNAVAILABLE', `WebGPU failed: ${messageOf(error)}`);
         }
     };
+    return (range, limitMs) => (limitMs === undefined ? attempt(range) : within(limitMs, attempt(range)));
 }
-async function compile(device, code) {
+/** An error in the first lines, which are handwritten, is reported with its line. */
+async function compile(device, code, ownLines) {
     // Written out, as the layout made from the code would leave out what a function does not read.
     const layout = device.createBindGroupLayout({
         entries: ['uniform', 'read-only-storage', 'read-only-storage', 'storage', 'storage']
@@ -63,14 +72,35 @@ async function compile(device, code) {
     const module = device.createShaderModule({ code });
     try {
         const pipeline = await device.createComputePipelineAsync({
-            layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }), compute: { module, entryPoint: 'main' }
+            layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }), compute: { module, entryPoint: 'compute_main' }
         });
         return { device, layout, pipeline };
     }
     catch (error) {
         const { messages } = await module.getCompilationInfo();
         const first = messages.find(({ type }) => type === 'error');
-        throw new EngineError('COMPILE', `The GPU does not take the function: ${first?.message ?? messageOf(error)}`);
+        throw new EngineError('COMPILE', `${first && first.lineNum <= ownLines ? `Line ${first.lineNum}` : 'The GPU does not take the function'}: ${first?.message ?? messageOf(error)}`);
+    }
+}
+/**
+ * While the GPU works, the Worker only waits, so it can keep the time itself. Giving the device up frees what
+ * the task holds. Whether work that the GPU has begun ends early as well is up to the browser.
+ */
+async function within(limitMs, work) {
+    const used = current;
+    let timer;
+    const late = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+            forget(used);
+            void used?.then((device) => device.destroy(), () => { });
+            reject(new EngineError('TIMEOUT', 'The GPU did not finish in time.'));
+        }, limitMs);
+    });
+    try {
+        return await Promise.race([work, late]);
+    }
+    finally {
+        clearTimeout(timer);
     }
 }
 async function run({ device, layout, pipeline }, kernel, { start, count, items, args, outer }) {
@@ -93,11 +123,11 @@ async function run({ device, layout, pipeline }, kernel, { start, count, items, 
         const values = !itemType ? new Uint32Array(0) : toBits(items ?? Array.from({ length: count }, (_, index) => start + index), () => itemType);
         const argTypes = params.filter((_, index) => typeof bindings[index] === 'object').map(({ type }) => type);
         const results = buffer(STORAGE | COPY_SRC, count * 4);
-        const faults = buffer(STORAGE | COPY_SRC, Uint32Array.of(NO_FAULT, NO_FAULT));
-        const read = buffer(MAP_READ, FAULTS_SIZE + count * 4);
+        const fault = buffer(STORAGE | COPY_SRC, Uint32Array.of(NO_FAULT));
+        const read = buffer(MAP_READ, FAULT_SIZE + count * 4);
         const bound = [
             buffer(UNIFORM, Uint32Array.of(start, count)), buffer(STORAGE, toBits([...args, ...outer], (index) => argTypes[index] ?? 'num')),
-            buffer(STORAGE, values), results, faults
+            buffer(STORAGE, values), results, fault
         ];
         const encoder = device.createCommandEncoder();
         const pass = encoder.beginComputePass();
@@ -107,8 +137,8 @@ async function run({ device, layout, pipeline }, kernel, { start, count, items, 
         }));
         pass.dispatchWorkgroups(Math.ceil(count / WORKGROUP_SIZE));
         pass.end();
-        encoder.copyBufferToBuffer(faults, 0, read, 0, FAULTS_SIZE);
-        encoder.copyBufferToBuffer(results, 0, read, FAULTS_SIZE, count * 4);
+        encoder.copyBufferToBuffer(fault, 0, read, 0, FAULT_SIZE);
+        encoder.copyBufferToBuffer(results, 0, read, FAULT_SIZE, count * 4);
         device.queue.submit([encoder.finish()]);
         const [unread, ...problems] = await Promise.all([
             read.mapAsync(GPUMapMode.READ).then(() => undefined, (error) => error), device.popErrorScope(), device.popErrorScope()
@@ -118,11 +148,10 @@ async function run({ device, layout, pipeline }, kernel, { start, count, items, 
         if (problem)
             throw new Error(problem.message);
         const content = read.getMappedRange();
-        const [number, rounds] = new Uint32Array(content, 0, 2);
-        if (number !== NO_FAULT || rounds !== NO_FAULT) {
-            return { fault: start + Math.min(number, rounds), why: number < rounds ? 'number' : 'rounds' };
-        }
-        return { values: Float64Array.from(new VIEWS[result](content, FAULTS_SIZE, count)) };
+        const [first] = new Uint32Array(content, 0, 1);
+        if (first !== NO_FAULT)
+            return { fault: start + first };
+        return { values: Float64Array.from(new VIEWS[result](content, FAULT_SIZE, count)) };
     }
     finally {
         for (const made of buffers)

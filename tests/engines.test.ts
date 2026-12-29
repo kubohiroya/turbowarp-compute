@@ -135,18 +135,18 @@ describe('numbers as in Scratch', () => {
 
   it('stops at the item whose value cannot be used', () => {
     const divided: Expression = {op: 'divide', left: constant(1), right: item};
-    expect(run(divided, [2, 1, 0, 4])).toEqual({fault: 2, why: 'number'});
+    expect(run(divided, [2, 1, 0, 4])).toEqual({fault: 2});
     const root: Expression = {op: 'math', name: 'sqrt', value: item};
-    expect(run({op: 'lt', left: root, right: constant(1)}, [4, -1])).toEqual({fault: 1, why: 'number'});
+    expect(run({op: 'lt', left: root, right: constant(1)}, [4, -1])).toEqual({fault: 1});
     // Even in the half of a condition that does not matter.
-    expect(run({op: 'or', left: {op: 'true'}, right: {op: 'lt', left: root, right: constant(1)}}, [-1])).toEqual({fault: 0, why: 'number'});
+    expect(run({op: 'or', left: {op: 'true'}, right: {op: 'lt', left: root, right: constant(1)}}, [-1])).toEqual({fault: 0});
   });
 
   it('stops where a called function would refuse its argument', () => {
     const half: Expression = {op: 'divide', left: item, right: constant(2)};
-    expect(run({op: 'checked', whole: true, value: half}, [4, 3])).toEqual({fault: 1, why: 'number'});
+    expect(run({op: 'checked', whole: true, value: half}, [4, 3])).toEqual({fault: 1});
     expect(run({op: 'checked', whole: false, value: half}, [4, 3])).toEqual([2, 1.5]);
-    expect(run({op: 'checked', whole: false, value: {op: 'divide', left: item, right: constant(0)}}, [1])).toEqual({fault: 0, why: 'number'});
+    expect(run({op: 'checked', whole: false, value: {op: 'divide', left: item, right: constant(0)}}, [1])).toEqual({fault: 0});
   });
 
   it('wraps integers around and rounds f32', () => {
@@ -158,7 +158,7 @@ describe('numbers as in Scratch', () => {
     expect(typed('u32', of('add', 'u32'), [4294967295], 2)).toEqual([1]);
     expect(typed('i32', of('multiply', 'i32'), [1103515245], 1103515245)).toEqual([Math.imul(1103515245, 1103515245)]);
     expect(typed('i32', of('mod', 'i32'), [-7, 7, -8], 4)).toEqual([1, 3, 0]);
-    expect(typed('i32', of('mod', 'i32'), [1], 0)).toEqual({fault: 0, why: 'number'});
+    expect(typed('i32', of('mod', 'i32'), [1], 0)).toEqual({fault: 0});
     expect(typed('f32', of('add', 'f32'), [Math.fround(0.1)], Math.fround(0.2))).toEqual([Math.fround(Math.fround(0.1) + Math.fround(0.2))]);
     const into = (type: NumberType): Expression => ({op: 'convert', type, value: a('num')});
     expect(typed('num', into('i32'), [3.9, -3.9, 2147483648, 4294967298.5], 0)).toEqual([3, -3, -2147483648, 2]);

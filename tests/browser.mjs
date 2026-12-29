@@ -27,6 +27,8 @@ const contents = `
     forever: {
       program: lower([source({i: 'number'}), save([until(op('gt', 1, 2), set('a', 1)), give(1)])]).program, bindings: ['item']
     },
+    // More rounds than a small limit would allow.
+    patient: {program: lower([source({i: 'number'}), save([set('n', arg('i')), repeat(1000000, set('n', op('add', get('n'), 1))), give(get('n'))])]).program, bindings: ['item']},
     // Calls, a counted loop, a variable and a constant sum that is too large for 32 bits.
     nested: {
       program: lower(
@@ -171,16 +173,45 @@ try {
   assert.deepEqual(typed.wrong, []);
   assert.deepEqual(typed.conversion.found, typed.conversion.expected);
 
+  // Written by hand: WAT and WGSL give what the blocks give, long loops run to their end, and an error names its line.
+  const written = await gpu.evaluate(async () => {
+    const params = [{name: 'i', type: 'u32'}];
+    const wat = `(func (param $x i32) (result i32)
+      (local.set $x (i32.mul (local.get $x) (i32.const 1103515245)))
+      (i32.xor (local.get $x) (i32.shr_u (local.get $x) (i32.const 15))))`;
+    const wgsl = `fn kernel(i: u32) -> u32 {
+      var x = i * 1103515245u;
+      for (var n = 0u; n < 1u; n++) { x ^= x >> 15u; }
+      return x;
+    }`;
+    const run = (language, source, count) => new Promise((resolve) => {
+      globalThis.manager.submit({kernel: {program: {language, source, params, result: 'u32'}, bindings: ['index']}, input: {count}, args: [], engine: language === 'wat' ? 'auto' : 'webgpu'},
+        {onSettled: ({state, values, error, stats}) => resolve({state, engine: stats.engine, values, code: error?.code, message: error?.message, ms: stats.totalMs})});
+    });
+    const count = 1048576;
+    const [cpu, gpuDone] = [await run('wat', wat, count), await run('wgsl', wgsl, count)];
+    const right = (values) => values?.length === count && values.every((value, index) => {
+      const x = Math.imul(index, 1103515245);
+      return value === ((x ^ (x >>> 15)) >>> 0);
+    });
+    const patient = await run('wgsl', 'fn kernel(i: u32) -> u32 { var n = i; for (var k = 0u; k < 1000000u; k++) { n = n * 5u + 1u; } return n; }', 3);
+    const wrong = await run('wgsl', 'fn kernel(i: u32) -> u32 {\n  return i + 1f;\n}', 3);
+    return {states: [cpu.state, cpu.engine, gpuDone.state, gpuDone.engine], right: [right(cpu.values), right(gpuDone.values)], patient: [...patient.values], wrong: [wrong.code, wrong.message.slice(0, 7)], ms: [cpu.ms, gpuDone.ms]};
+  });
+  console.log(`1048576 handwritten items: WebAssembly ${written.ms[0].toFixed(0)} ms, WebGPU ${written.ms[1].toFixed(0)} ms`);
+  delete written.ms;
+  assert.deepEqual(written, {states: ['done', 'wasm', 'done', 'webgpu'], right: [true, true], patient: [0, 1, 2].map((n) => { for (let k = 0; k < 1000000; k++) n = (Math.imul(n, 5) + 1) >>> 0; return n; }), wrong: ['COMPILE', 'Line 2:']});
+
   const [far, limits] = await gpu.evaluate(async () => {
     const {start} = globalThis;
-    const endless = start('forever', 20000, 'webgpu');
+    const patient = start('patient', 3, 'webgpu');
     const late = start('escape', 43200, 'webgpu', {timeoutMs: 1});
     const stopped = start('escape', 43200, 'webgpu');
     stopped.handle.cancel();
-    const outcomes = [await endless.settled, await late.settled, await stopped.settled];
-    return [await start('escape', 43200, 'webgpu').settled, outcomes.map(({code, item}) => [code, item])];
+    const outcomes = [await patient.settled, await late.settled, await stopped.settled];
+    return [await start('escape', 43200, 'webgpu').settled, outcomes.map(({code, values}) => code ?? values)];
   });
-  assert.deepEqual(limits, [['LIMIT', 0], ['TIMEOUT', undefined], ['CANCELLED', undefined]]);
+  assert.deepEqual(limits, [[1000000, 1000001, 1000002], 'TIMEOUT', 'CANCELLED']);
   assert.deepEqual([far.state, far.engine], ['done', 'webgpu']);
   const differing = far.values.filter((value, index) => value !== js.values[index]).length;
   assert.ok(differing < 43200 * 0.01, `${differing} items differ`);
@@ -210,6 +241,29 @@ try {
     return {made, outcomes: outcomes.map(({state, code}) => code ?? state), left: globalThis.manager.liveWorkers};
   });
   assert.deepEqual(lost, {made: 1, outcomes: ['DEVICE_LOST', 'done', 'done'], left: 0});
+  // A GPU that never answers: the Worker gives the device up in time and goes on with another one.
+  const silent = await (await open()).evaluate(async () => {
+    const {TaskManager, makeWorker} = globalThis.lab;
+    const create = globalThis.URL.createObjectURL;
+    globalThis.URL.createObjectURL = (blob) => create.call(globalThis.URL, new globalThis.Blob([`
+      let silent = true;
+      const map = GPUBuffer.prototype.mapAsync, destroy = GPUDevice.prototype.destroy;
+      GPUBuffer.prototype.mapAsync = function (...args) { if (!silent) return map.apply(this, args); silent = false; return new Promise(() => {}); };
+      GPUDevice.prototype.destroy = function () { postMessage('destroyed'); destroy.call(this); };
+    `, blob], {type: 'text/javascript'}));
+    let made = 0, destroyed = 0;
+    globalThis.manager = new TaskManager({createWorker: () => {
+      made++;
+      const worker = makeWorker();
+      worker.addEventListener('message', ({data}) => { if (data === 'destroyed') destroyed++; });
+      return worker;
+    }});
+    const late = globalThis.start('escape', 9, 'webgpu', {timeoutMs: 1500}), waiting = globalThis.start('escape', 9, 'webgpu');
+    const outcomes = [await late.settled, await waiting.settled, await globalThis.start('escape', 9, 'webgpu').settled];
+    globalThis.manager.release();
+    return {made, destroyed, outcomes: outcomes.map(({state, code}) => code ?? state)};
+  });
+  assert.deepEqual(silent, {made: 1, destroyed: 1, outcomes: ['TIMEOUT', 'done', 'done']});
   console.log(`WebGPU (${real ? 'the GPU of this computer' : 'software'}): ${differing} of 43200 items differ from 64 bits; largest errors`,
     Object.fromEntries(Object.entries(worst).map(([name, error]) => [name, error.toExponential(1)])));
   console.log(`Chromium ${browser.version()}: engines agree on 43200 items; cancel, timeout and page policies behave.`);

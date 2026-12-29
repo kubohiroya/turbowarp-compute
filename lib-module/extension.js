@@ -1,13 +1,17 @@
 import { extensionConfig } from './config.js';
 import definitions from './block-definitions.json' with { type: 'json' };
+import { Buffers, MAX_BUFFER } from './buffers.js';
+import { checkWat } from './engine-wasm.js';
+import { checkWgsl } from './engine-wgsl.js';
 import { ComputeError } from './errors.js';
 import { CALL_BLOCKS_PORT, FUNCTION_CALLS_PORT } from './function-port.js';
-import { bindArguments, readCount, readItems } from './input.js';
+import { bindArguments, MAX_ITEMS, readCount, readGiven, readItems } from './input.js';
 import { isJapanese, japaneseLabels, japaneseMenuTexts } from './japanese-labels.js';
 import { BIT_OPERATIONS, lowerFunction, NUMBER_TYPES } from './lower.js';
-import { TaskManager } from './manager.js';
+import { DEFAULT_TIMEOUT_MS, TaskManager } from './manager.js';
 import { makeWorker } from './make-worker.js';
 import { bitOperation, fit } from './scratch-math.js';
+import { handwritten } from './signature.js';
 import { checkSinglePrecision } from './single-precision.js';
 const KEPT_TASKS = 100;
 const blockDefinitions = definitions.blocks;
@@ -15,13 +19,22 @@ export class ComputeExtension {
     constructor(scratch, manager) {
         this.scratch = scratch;
         this.tasks = new Map();
+        this.buffers = new Buffers();
+        /** By the hat of the function and the language. */
+        this.implementations = new Map();
+        this.timeoutMs = DEFAULT_TIMEOUT_MS;
         this.taskCount = 0;
         this.error = '';
         this.manager = manager ?? new TaskManager({ createWorker: makeWorker });
         this.runtime = scratch.vm?.runtime;
         // The green flag, the stop button and loading another project all stop everything first.
         this.runtime?.on('PROJECT_STOP_ALL', () => this.manager.cancelAll('The project was stopped.'));
-        this.runtime?.on('RUNTIME_DISPOSED', () => this.manager.release('The project was closed.'));
+        this.runtime?.on('RUNTIME_DISPOSED', () => {
+            this.manager.release('The project was closed.');
+            this.buffers.clear();
+            this.implementations.clear();
+            this.timeoutMs = DEFAULT_TIMEOUT_MS;
+        });
         this.runtime?.on('targetWasRemoved', (target) => {
             for (const task of this.tasks.values()) {
                 if (task.targetId === target.id)
@@ -54,16 +67,31 @@ export class ComputeExtension {
         };
     }
     startItems(args, util) {
-        this.startThenCall(args, (rule) => readItems(args.ITEMS, rule), false, util);
+        this.startThenCall(args, () => this.itemsOf(args), util);
     }
     startCount(args, util) {
-        this.startThenCall(args, () => readCount(this.scratch.Cast.toNumber(args.COUNT)), true, util);
+        this.startThenCall(args, () => this.countOf(args), util);
+    }
+    startInto(args, util) {
+        this.startThenCall(args, () => readGiven(args.ITEMS, this.buffers), util, this.scratch.Cast.toString(args.BUFFER));
     }
     promiseItems(args, util) {
-        return this.startPromise(args, (rule) => readItems(args.ITEMS, rule), false, util);
+        return this.startPromise(args, () => this.itemsOf(args), util);
     }
     promiseCount(args, util) {
-        return this.startPromise(args, () => readCount(this.scratch.Cast.toNumber(args.COUNT)), true, util);
+        return this.startPromise(args, () => this.countOf(args), util);
+    }
+    promiseInto(args, util) {
+        return this.startPromise(args, () => readGiven(args.ITEMS, this.buffers), util, this.scratch.Cast.toString(args.BUFFER));
+    }
+    itemsOf({ ITEMS }) {
+        const given = readGiven(ITEMS, this.buffers);
+        if ('count' in given)
+            throw new ComputeError('INVALID_INPUT', 'The items must be a JSON array or a buffer.');
+        return given;
+    }
+    countOf({ COUNT }) {
+        return readCount(this.scratch.Cast.toNumber(COUNT));
     }
     lastTask() {
         return this.taskCount || '';
@@ -95,6 +123,104 @@ export class ComputeExtension {
             return false;
         }
     }
+    implement({ FUNCTION, LANGUAGE, SOURCE }, util) {
+        this.attempt(() => {
+            const language = this.scratch.Cast.toString(LANGUAGE);
+            if (language !== 'wat' && language !== 'wgsl')
+                throw new ComputeError('INVALID_INPUT', `There is no language ${language}.`);
+            const source = this.sourceOf(FUNCTION, util.target.id);
+            const text = this.scratch.Cast.toString(SOURCE);
+            const key = implementationKey(source, language);
+            this.implementations.delete(key);
+            if (text.trim() === '')
+                return;
+            try {
+                const program = handwritten(source, language, text);
+                if (language === 'wat')
+                    checkWat(program);
+                else
+                    checkWgsl(program);
+                this.implementations.set(key, { source: text });
+            }
+            catch (error) {
+                // Kept, so that a start says so and does not quietly use the blocks.
+                if (error instanceof ComputeError)
+                    this.implementations.set(key, { error });
+                throw error;
+            }
+        });
+    }
+    /** Works the items out twice, from the blocks in JavaScript and with the engine, and reports where they differ first. */
+    async compare(args, util) {
+        this.error = '';
+        const handles = [];
+        try {
+            const engine = readEngine(this.scratch.Cast.toString(args.ENGINE));
+            const given = readGiven(args.ITEMS, this.buffers);
+            const requests = ['js', engine].map((choice) => this.request({ ...args, ENGINE: choice }, given, util.target.id, MAX_BUFFER));
+            const [blocks, found] = await Promise.all(requests.map(({ request }) => new Promise((resolve, reject) => {
+                handles.push(this.manager.submit(request, { onSettled: (outcome) => {
+                        if (outcome.state === 'done')
+                            resolve(outcome.values);
+                        else
+                            reject(new ComputeError(outcome.error.code, `${request.engine === 'js' ? 'Blocks' : 'Engine'}: ${outcome.error.message}`));
+                    } }));
+            })));
+            const tolerance = Math.max(0, this.scratch.Cast.toNumber(args.TOLERANCE));
+            const item = blocks.findIndex((value, index) => Math.abs(value - found[index]) > tolerance * Math.max(1, Math.abs(value)));
+            if (item < 0)
+                return '';
+            const shown = (value) => (requests[0].program.result === 'bool' ? value === 1 : value);
+            return JSON.stringify({ item, blocks: shown(blocks[item]), engine: shown(found[item]) });
+        }
+        catch (error) {
+            for (const handle of handles)
+                handle.cancel();
+            this.error = describe(error);
+            return JSON.stringify({ error: this.error });
+        }
+    }
+    /** For the tasks that start from now on. */
+    setTimeLimit({ SECONDS }) {
+        this.attempt(() => {
+            const seconds = this.scratch.Cast.toNumber(SECONDS);
+            if (seconds < 0)
+                throw new ComputeError('INVALID_INPUT', 'The time limit must be 0 or more seconds.');
+            this.timeoutMs = seconds * 1000;
+        });
+    }
+    setBuffer({ BUFFER, NUMBERS, TYPE }) {
+        this.attempt(() => {
+            const type = NUMBER_TYPES[this.scratch.Cast.toString(TYPE)] ?? 'num';
+            const input = readItems(this.itemsOf({ ITEMS: NUMBERS }), { rule: 'number', type }, MAX_BUFFER);
+            if ('items' in input)
+                this.buffers.set(this.scratch.Cast.toString(BUFFER), type, input.items);
+        });
+    }
+    buffer({ BUFFER }) {
+        return JSON.stringify({ $buffer: this.scratch.Cast.toString(BUFFER) });
+    }
+    bufferItem({ BUFFER, INDEX }) {
+        return this.buffers.item(this.scratch.Cast.toString(BUFFER), this.scratch.Cast.toNumber(INDEX));
+    }
+    bufferLength({ BUFFER }) {
+        return this.buffers.get(this.scratch.Cast.toString(BUFFER))?.numbers.length ?? 0;
+    }
+    replaceItem({ BUFFER, INDEX, VALUE }) {
+        this.attempt(() => this.buffers.replace(this.scratch.Cast.toString(BUFFER), this.scratch.Cast.toNumber(INDEX), this.scratch.Cast.toNumber(VALUE)));
+    }
+    deleteBuffer({ BUFFER }) {
+        this.buffers.delete(this.scratch.Cast.toString(BUFFER));
+    }
+    attempt(work) {
+        this.error = '';
+        try {
+            work();
+        }
+        catch (error) {
+            this.error = describe(error);
+        }
+    }
     convertNumber({ VALUE, TYPE }) {
         return this.into(VALUE, TYPE);
     }
@@ -111,22 +237,22 @@ export class ComputeExtension {
     lastError() {
         return this.error;
     }
-    startThenCall(args, input, counted, util) {
+    startThenCall(args, input, util, into) {
         const callee = this.scratch.Cast.toString(args.THEN);
         const targetId = util.target.id;
-        void this.start(args, input, counted, targetId, (outcome, task) => {
+        this.start(args, input, into, targetId, (outcome, task) => {
             if (outcome.state !== 'cancelled')
-                this.callBack(callee, targetId, outcome, task);
+                this.callBack(callee, targetId, outcome, task, into);
         });
     }
-    startPromise(args, input, counted, util) {
+    startPromise(args, input, util, into) {
         const port = this.port();
         if (!port) {
             this.error = describe(noPort());
             return '';
         }
         return JSON.stringify(port.adopt(new Promise((resolve, reject) => {
-            this.start(args, input, counted, util.target.id, (outcome) => {
+            this.start(args, input, into, util.target.id, (outcome) => {
                 if (outcome.state === 'done')
                     resolve(outcome.result);
                 else
@@ -135,7 +261,7 @@ export class ComputeExtension {
         })));
     }
     /** Every start makes a task, also one that cannot run, so that its end is always reported the same way. */
-    start(args, input, counted, targetId, settled) {
+    start(args, input, into, targetId, settled) {
         const task = { id: ++this.taskCount, targetId, state: 'queued', progress: 0, engine: '', ms: 0, error: '' };
         this.tasks.set(task.id, task);
         this.forgetOldTasks();
@@ -150,20 +276,14 @@ export class ComputeExtension {
         };
         this.error = '';
         try {
-            const { source, program, outer: variables } = this.convert(args.FUNCTION, targetId);
-            const { bindings, args: values, itemRule } = bindArguments(source, program.params, args.ARGS, counted);
-            const engine = readEngine(this.scratch.Cast.toString(args.ENGINE));
-            const outer = variables.map((variable) => this.read(variable));
-            const items = input(itemRule);
-            if (engine === 'webgpu')
-                checkSinglePrecision(program, items, values, outer, bindings);
-            task.handle = this.manager.submit({ kernel: { program, bindings }, input: items, args: values, outer, engine }, {
+            const { request, program, source } = this.request(args, input(), targetId, into === undefined ? MAX_ITEMS : MAX_BUFFER);
+            task.handle = this.manager.submit(request, {
                 onStarted: () => { task.state = 'running'; },
                 onProgress: (done, total) => { task.progress = Math.floor((done / total) * 100); },
                 onSettled: (outcome) => {
                     task.engine = outcome.stats.engine ?? '';
                     task.ms = Math.round(outcome.stats.totalMs * 10) / 10;
-                    finish(outcome.state === 'done' ? results(outcome.values, program, source)
+                    finish(outcome.state === 'done' ? this.keep(outcome.values, program, source, into)
                         : { state: outcome.state, error: describe(outcome.error) });
                 }
             });
@@ -173,13 +293,50 @@ export class ComputeExtension {
             queueMicrotask(() => finish({ state: 'failed', error: describe(error) }));
         }
     }
-    callBack(callee, targetId, outcome, task) {
+    request(args, given, targetId, max) {
+        const engine = readEngine(this.scratch.Cast.toString(args.ENGINE));
+        const { source, program, outer: variables } = this.programFor(args.FUNCTION, engine, targetId);
+        const { bindings, args: values, itemRule } = bindArguments(source, program.params, args.ARGS, 'count' in given);
+        const outer = variables.map((variable) => this.read(variable));
+        const input = readItems(given, itemRule, max);
+        if (engine === 'webgpu')
+            checkSinglePrecision(program, input, values, outer, bindings);
+        return { request: { kernel: { program, bindings }, input, args: values, outer, engine, timeoutMs: this.timeoutMs }, program, source };
+    }
+    /** What was written by hand for the engine comes before the blocks. */
+    programFor(name, engine, targetId) {
+        const source = this.sourceOf(name, targetId);
+        const language = engine === 'webgpu' ? 'wgsl' : 'wat';
+        const written = engine === 'js' ? undefined : this.implementations.get(implementationKey(source, language));
+        if (!written)
+            return this.convert(name, targetId);
+        if ('error' in written)
+            throw written.error;
+        return { source, program: handwritten(source, language, written.source), outer: [] };
+    }
+    /** The outcome of a task that is done, in the buffer if there is one. */
+    keep(values, program, source, into) {
+        const item = program.result !== 'bool' && source.returns?.type === 'integer' ? values.findIndex((value) => !Number.isInteger(value)) : -1;
+        if (item >= 0) {
+            return { state: 'failed', error: describe(new ComputeError('NUMERIC', `Item ${item} (from 0) gives ${values[item]}, not a whole number.`, { item })) };
+        }
+        if (into === undefined)
+            return { state: 'done', result: program.result === 'bool' ? Array.from(values, (value) => value === 1) : [...values] };
+        try {
+            this.buffers.set(into, program.result, values);
+            return { state: 'done', result: into };
+        }
+        catch (error) {
+            return { state: 'failed', error: describe(error) };
+        }
+    }
+    callBack(callee, targetId, outcome, task, into) {
         const port = this.port();
         // A clone may have been deleted before a task that could not start was reported.
         if (!port || !this.runtime?.getTargetById(targetId))
             return;
         const all = {
-            result: outcome.state === 'done' ? outcome.result : [], error: outcome.state === 'done' ? '' : outcome.error, task: task.id
+            result: outcome.state === 'done' ? outcome.result : into === undefined ? [] : '', error: outcome.state === 'done' ? '' : outcome.error, task: task.id
         };
         const declared = port.resolve(callee, targetId)?.parameters.properties ?? {};
         const args = Object.fromEntries(Object.entries(all).filter(([name]) => Object.hasOwn(declared, name)));
@@ -187,7 +344,7 @@ export class ComputeExtension {
             this.error = `The function to call afterwards failed: ${error instanceof Error ? error.message : String(error)}`;
         });
     }
-    convert(name, targetId) {
+    sourceOf(name, targetId) {
         const port = this.port();
         if (!port)
             throw noPort();
@@ -195,6 +352,11 @@ export class ComputeExtension {
         const source = port.resolve(callee, targetId);
         if (!source)
             throw new ComputeError('INVALID_INPUT', `There is no function ${callee} here.`);
+        return source;
+    }
+    convert(name, targetId) {
+        const source = this.sourceOf(name, targetId);
+        const port = this.port();
         const calls = this.runtime[CALL_BLOCKS_PORT];
         return { source, ...lowerFunction(source, {
                 port, callOpcode: calls?.opcode, blocksOf: (id) => this.runtime?.getTargetById(id)?.blocks._blocks ?? {}
@@ -221,17 +383,8 @@ export class ComputeExtension {
         }
     }
 }
-function results(values, program, source) {
-    if (program.result === 'bool')
-        return { state: 'done', result: Array.from(values, (value) => value === 1) };
-    const item = source.returns?.type === 'integer' ? values.findIndex((value) => !Number.isInteger(value)) : -1;
-    if (item < 0)
-        return { state: 'done', result: [...values] };
-    return {
-        state: 'failed',
-        error: describe(new ComputeError('NUMERIC', `Item ${item} (from 0) gives ${values[item]}, not a whole number.`, { item }))
-    };
-}
+/** Clones share the blocks of their sprite, and so what was written for them. */
+const implementationKey = ({ blockId }, language) => `${language} ${blockId}`;
 function readEngine(value) {
     if (value === 'auto' || value === 'wasm' || value === 'js' || value === 'webgpu')
         return value;

@@ -11,11 +11,18 @@ interface Items {
 interface Count {
     COUNT: unknown;
 }
+interface Into {
+    BUFFER: unknown;
+}
 export declare class ComputeExtension implements TurboWarpExtension {
     private readonly scratch;
     private readonly runtime;
     private readonly manager;
     private readonly tasks;
+    private readonly buffers;
+    /** By the hat of the function and the language. */
+    private readonly implementations;
+    private timeoutMs;
     private taskCount;
     private error;
     constructor(scratch: ScratchApi, manager?: TaskManager);
@@ -26,8 +33,14 @@ export declare class ComputeExtension implements TurboWarpExtension {
     startCount(args: StartArgs & Count & {
         THEN: unknown;
     }, util: BlockUtility): void;
+    startInto(args: StartArgs & Items & Into & {
+        THEN: unknown;
+    }, util: BlockUtility): void;
     promiseItems(args: StartArgs & Items, util: BlockUtility): string;
     promiseCount(args: StartArgs & Count, util: BlockUtility): string;
+    promiseInto(args: StartArgs & Items & Into, util: BlockUtility): string;
+    private itemsOf;
+    private countOf;
     lastTask(): number | string;
     taskInfo({ TASK, INFO }: {
         TASK: unknown;
@@ -39,6 +52,34 @@ export declare class ComputeExtension implements TurboWarpExtension {
     canConvert({ FUNCTION }: {
         FUNCTION: unknown;
     }, util: BlockUtility): boolean;
+    implement({ FUNCTION, LANGUAGE, SOURCE }: {
+        FUNCTION: unknown;
+        LANGUAGE: unknown;
+        SOURCE: unknown;
+    }, util: BlockUtility): void;
+    /** Works the items out twice, from the blocks in JavaScript and with the engine, and reports where they differ first. */
+    compare(args: StartArgs & Items & {
+        TOLERANCE: unknown;
+    }, util: BlockUtility): Promise<string>;
+    /** For the tasks that start from now on. */
+    setTimeLimit({ SECONDS }: {
+        SECONDS: unknown;
+    }): void;
+    setBuffer({ BUFFER, NUMBERS, TYPE }: Into & {
+        NUMBERS: unknown;
+        TYPE: unknown;
+    }): void;
+    buffer({ BUFFER }: Into): string;
+    bufferItem({ BUFFER, INDEX }: Into & {
+        INDEX: unknown;
+    }): number | boolean | string;
+    bufferLength({ BUFFER }: Into): number;
+    replaceItem({ BUFFER, INDEX, VALUE }: Into & {
+        INDEX: unknown;
+        VALUE: unknown;
+    }): void;
+    deleteBuffer({ BUFFER }: Into): void;
+    private attempt;
     convertNumber({ VALUE, TYPE }: {
         VALUE: unknown;
         TYPE: unknown;
@@ -56,7 +97,13 @@ export declare class ComputeExtension implements TurboWarpExtension {
     private startPromise;
     /** Every start makes a task, also one that cannot run, so that its end is always reported the same way. */
     private start;
+    private request;
+    /** What was written by hand for the engine comes before the blocks. */
+    private programFor;
+    /** The outcome of a task that is done, in the buffer if there is one. */
+    private keep;
     private callBack;
+    private sourceOf;
     private convert;
     /** A variable that holds a number, as a number or as typed text. */
     private read;

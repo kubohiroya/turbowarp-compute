@@ -1,4 +1,5 @@
 import { ComputeError } from './errors.js';
+import { isHandwritten } from './ir.js';
 /** Up to here a 32-bit number holds every whole number. */
 const LARGEST_WHOLE = 2 ** 24;
 const fits = (value) => Number.isInteger(value) ? Math.abs(value) <= LARGEST_WHOLE : Number.isFinite(Math.fround(value));
@@ -20,6 +21,8 @@ export function checkSinglePrecision(program, input, args, outer, bindings) {
         check(value, 'A variable');
     if ('items' in input && plain((given) => given === 'item'))
         input.items.forEach((value, index) => check(value, `Item ${index} (from 0)`, index));
+    if (isHandwritten(program))
+        return;
     for (const { body } of [...program.functions, program]) {
         JSON.stringify(body, (_, node) => {
             const { op, value, type } = (node ?? {});

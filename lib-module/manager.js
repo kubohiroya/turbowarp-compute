@@ -1,7 +1,10 @@
 import { releaseProxy, wrap } from 'comlink';
-import { MAX_ROUNDS } from './engine-wgsl.js';
 import { ComputeError } from './errors.js';
 export const DEFAULT_TIMEOUT_MS = 30000;
+/** The Worker of the GPU keeps the time itself. It is ended only if it does not answer after this long. */
+const GRACE_MS = 1000;
+/** A timer cannot wait longer. */
+const MAX_TIMEOUT_MS = 2 ** 31 - 1 - GRACE_MS;
 /** Ranges for each Worker: enough to even out items of different cost. */
 const RANGES_PER_WORKER = 4;
 /** Few enough that one submission to a GPU, which cannot be stopped, is short. */
@@ -38,7 +41,7 @@ export class TaskManager {
         const task = {
             id: this.nextId++, request, lane, kernelId: this.kernelId(request), callbacks, total,
             values: new Float64Array(total), waiting: ranges(total, lane === 'gpu' ? Math.ceil(total / GPU_RANGE) : this.size.cpu * RANGES_PER_WORKER),
-            done: 0, submitted: this.now(), workMs: 0, engine: undefined, timer: undefined
+            done: 0, submitted: this.now(), workMs: 0, engine: undefined, started: undefined, timer: undefined
         };
         this.tasks.set(task.id, task);
         if (total === 0)
@@ -122,9 +125,12 @@ export class TaskManager {
     async run(slot, task, { start, count }) {
         clearTimeout(slot.idle);
         slot.task = task;
-        const { kernel, engine, input, args, outer = [], timeoutMs = DEFAULT_TIMEOUT_MS } = task.request;
-        if (task.timer === undefined) {
-            task.timer = setTimeout(() => this.settle(task, new ComputeError('TIMEOUT', `The task did not finish within ${timeoutMs / 1000} seconds.`)), timeoutMs);
+        const { kernel, engine, input, args, outer = [] } = task.request;
+        const limit = limitOf(task);
+        if (task.started === undefined) {
+            task.started = this.now();
+            if (limit)
+                task.timer = setTimeout(() => this.settle(task, timeout(limit)), limit + (task.lane === 'gpu' ? GRACE_MS : 0));
             guard(() => task.callbacks.onStarted?.());
         }
         try {
@@ -134,6 +140,7 @@ export class TaskManager {
             const response = await Promise.race([failed, slot.api.run({
                     id: task.kernelId,
                     ...(known ? {} : { prepare: { kernel, engine } }),
+                    ...(limit && task.lane === 'gpu' ? { limitMs: Math.max(1, limit - (this.now() - task.started)) } : {}),
                     range: { start, count, args, outer, ...('items' in input ? { items: input.items.slice(start, start + count) } : {}) }
                 })]);
             slot.proven = true;
@@ -156,14 +163,10 @@ export class TaskManager {
         task.engine = response.engine;
         task.workMs += response.ms;
         if ('failed' in response) {
-            this.settle(task, new ComputeError(response.failed, response.message));
+            this.settle(task, response.failed === 'TIMEOUT' ? timeout(limitOf(task)) : new ComputeError(response.failed, response.message));
             return;
         }
         if ('fault' in response) {
-            if (response.why === 'rounds') {
-                this.settle(task, new ComputeError('LIMIT', `Item ${response.fault} (from 0) repeats more than ${MAX_ROUNDS} times, which is too long for WebGPU.`, { item: response.fault }));
-                return;
-            }
             this.settle(task, new ComputeError('NUMERIC', `Item ${response.fault} (from 0) gives a value that is not a finite number, or compares one.`, { item: response.fault }));
             return;
         }
@@ -208,6 +211,8 @@ export class TaskManager {
         slot.fail?.(error ?? new Error('Ended'));
     }
 }
+const limitOf = ({ request: { timeoutMs = DEFAULT_TIMEOUT_MS } }) => Math.min(timeoutMs, MAX_TIMEOUT_MS);
+const timeout = (ms) => new ComputeError('TIMEOUT', `The task did not finish within ${ms / 1000} seconds.`);
 function ranges(total, parts) {
     const count = Math.min(total, parts);
     const edge = (index) => Math.floor((index * total) / count);

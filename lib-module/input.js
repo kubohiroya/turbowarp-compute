@@ -46,22 +46,45 @@ export function bindArguments(source, params, text, counted) {
     });
     return { bindings, args, itemRule: ruled(free[0]) };
 }
-export function readItems(value, rule) {
-    const list = parse(value, 'The items');
-    if (!Array.isArray(list))
-        throw invalid('The items must be a JSON array.');
-    limit(list.length);
-    return { items: Float64Array.from(list, (item, index) => toNumber(item, rule, `Item ${index} (from 0)`, index)) };
+export function readGiven(value, buffers) {
+    const given = parse(value, 'The items');
+    if (Array.isArray(given)) {
+        limit(given.length, MAX_ITEMS);
+        return { list: given };
+    }
+    if (typeof given === 'number')
+        return readCount(given);
+    const name = given?.$buffer;
+    if (typeof name !== 'string')
+        throw invalid('The items must be a JSON array or a buffer.');
+    const buffer = buffers.get(name);
+    if (!buffer)
+        throw invalid(`There is no buffer ${name}.`);
+    return { buffer };
 }
 export function readCount(value) {
     if (!Number.isInteger(value) || value < 0)
         throw invalid('The count must be a whole number, 0 or more.');
-    limit(value);
     return { count: value };
 }
-function limit(count) {
-    if (count > MAX_ITEMS)
-        throw new ComputeError('LIMIT', `${count} items are more than the ${MAX_ITEMS} a task can take.`);
+/** Checks the items and copies them, so that later changes do not reach the task. */
+export function readItems(given, rule, max) {
+    if ('count' in given) {
+        limit(given.count, max);
+        return given;
+    }
+    const what = (index) => `Item ${index} (from 0)`;
+    if ('list' in given)
+        return { items: Float64Array.from(given.list, (item, index) => toNumber(item, rule, what(index), index)) };
+    const { type, numbers } = given.buffer;
+    limit(numbers.length, max);
+    if (type === rule.type && (rule.rule !== 'integer' || type !== 'num'))
+        return { items: Float64Array.from(numbers) };
+    return { items: Float64Array.from(numbers, (item, index) => toNumber(type === 'bool' ? item === 1 : item, rule, what(index), index)) };
+}
+function limit(count, max) {
+    if (count > max)
+        throw new ComputeError('LIMIT', `${count} items are more than the ${max} a task ${max === MAX_ITEMS ? 'without a buffer ' : ''}can take.`);
 }
 function toNumber(value, { rule, type }, what, item) {
     if (rule === 'boolean') {
