@@ -120,7 +120,7 @@
             "opcode": "taskInfo",
             "blockType": "REPORTER",
             "text": "[INFO] of task [TASK]",
-            "description": "Reports the state (queued, running, done, failed or cancelled), the percentage done, the engine that really ran (wasm or js), the time in milliseconds, or the error of a task. The last 100 finished tasks are kept.",
+            "description": "Reports the state (queued, running, done, failed or cancelled), the percentage done, the engine that really ran (wasm, js or webgpu), the time in milliseconds, or the error of a task. The last 100 finished tasks are kept.",
             "arguments": {
                 "INFO": {
                     "type": "STRING",
@@ -180,6 +180,10 @@
                 {
                     "text": "JavaScript",
                     "value": "js"
+                },
+                {
+                    "text": "WebGPU",
+                    "value": "webgpu"
                 }
             ]
         },

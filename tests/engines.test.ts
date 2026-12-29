@@ -1,21 +1,20 @@
 import {describe, expect, it} from 'vitest';
 import {createJsEngine} from '../src/engine-js.js';
 import {createWasmEngine} from '../src/engine-wasm.js';
-import {MATH_FUNCTIONS, typeOf, type Expression, type Program, type Statement} from '../src/ir.js';
+import {MATH_FUNCTIONS, typeOf, type Expression, type FunctionBody, type Program, type Statement} from '../src/ir.js';
 import type {Kernel, RangeResult} from '../src/kernel.js';
-import {lowerFunction} from '../src/lower.js';
 import {scratchMod} from '../src/scratch-math.js';
-import {mandelbrot, mandelbrotSource, port, save} from './helpers.js';
+import {lower, mandelbrot, mandelbrotSource, save} from './helpers.js';
 
 const num = (name: string) => ({name, type: 'num' as const});
 const item: Expression = {op: 'param', index: 0, type: 'num'};
 const other: Expression = {op: 'param', index: 1, type: 'num'};
 const constant = (value: number): Expression => ({op: 'const', value});
 const returning = (value: Expression): Program =>
-  ({version: 2, params: [num('a'), num('b')], locals: [], result: typeOf(value), body: [{op: 'return', value}]});
+  ({version: 2, functions: [], outer: 0, params: [num('a'), num('b')], locals: [], result: typeOf(value), body: [{op: 'return', value}]});
 
-function both(kernel: Kernel, items: number[], args: number[]): RangeResult {
-  const range = () => ({start: 0, count: items.length, items: Float64Array.from(items), args});
+function both(kernel: Kernel, items: number[], args: number[], outer: number[] = []): RangeResult {
+  const range = () => ({start: 0, count: items.length, items: Float64Array.from(items), args, outer});
   const js = createJsEngine(kernel)(range());
   const wasm = createWasmEngine(kernel)(range());
   if ('values' in js && 'values' in wasm) {
@@ -52,10 +51,14 @@ describe('JavaScript and WebAssembly give the same bits', () => {
     const pick = <T>(list: readonly T[]) => list[random(list.length)]!;
     const number = (depth: number): Expression => {
       if (depth === 0 || random(4) === 0) {
-        return pick<Expression>([item, other, constant(pick(samples)), {op: 'local', index: random(3), type: 'num'}]);
+        return pick<Expression>([item, other, constant(pick(samples)), {op: 'local', index: random(3), type: 'num'}, {op: 'outer', index: random(2)}]);
       }
       if (random(5) === 0) return {op: 'math', name: pick(MATH_FUNCTIONS), value: number(depth - 1)};
       if (random(8) === 0) return {op: 'number', value: bool(depth - 1)};
+      if (random(10) === 0) {
+        const args = [0, 1].map((): Expression => ({op: 'checked', whole: false, value: number(depth - 1)}));
+        return {op: 'call', index: random(callable), type: 'num', args};
+      }
       return {op: pick(['add', 'subtract', 'multiply', 'divide', 'mod'] as const), left: number(depth - 1), right: number(depth - 1)};
     };
     const bool = (depth: number): Expression => {
@@ -72,14 +75,21 @@ describe('JavaScript and WebAssembly give the same bits', () => {
       if (kind === 5) return {op: 'repeat', times: constant(pick([0, 1, 2.4, 2.5, 3, -1])), body: stack(depth - 1)};
       return {op: 'if', condition: bool(1), then: [{op: 'return', value: number(1)}], otherwise: []};
     });
+    let callable = 0;
     let usable = 0;
     for (let round = 0; round < 1500; round++) {
-      const program: Program = {
-        version: 2, params: [num('a'), num('b')], locals: ['num', 'num', 'num', 'bool'], result: 'num',
-        body: [...stack(2), {op: 'return', value: number(2)}]
-      };
+      const made = (depth: number) => ({
+        params: [num('a'), num('b')], locals: ['num', 'num', 'num', 'bool'] as const, result: 'num' as const,
+        body: [...stack(depth), {op: 'return' as const, value: number(depth)}]
+      });
+      // The second function may call the first, and the program both.
+      const functions: FunctionBody[] = [returning({op: 'subtract', left: item, right: other})];
+      callable = 1;
+      functions.push(made(1));
+      callable = 2;
+      const program: Program = {version: 2, functions, outer: 2, ...made(2)};
       for (const sample of [pick(samples), random(20) - 10]) {
-        if ('values' in both({program, bindings: ['item', {arg: 0}]}, [sample], [random(9) - 4])) usable++;
+        if ('values' in both({program, bindings: ['item', {arg: 0}]}, [sample], [random(9) - 4], [random(5), 0.5])) usable++;
       }
     }
     // Most samples must get through, or the comparison would mean little.
@@ -88,12 +98,12 @@ describe('JavaScript and WebAssembly give the same bits', () => {
 
   it('in a real function, whatever range it is asked for', () => {
     const kernel: Kernel = {
-      program: lowerFunction(mandelbrotSource, save(mandelbrot), port), bindings: ['item', {arg: 0}, {arg: 1}, {arg: 2}]
+      program: lower([mandelbrotSource, save(mandelbrot)]).program, bindings: ['item', {arg: 0}, {arg: 1}, {arg: 2}]
     };
     const wasm = createWasmEngine(kernel), js = createJsEngine(kernel);
     const args = [240, 180, 128];
     for (const [start, count] of [[0, 1], [20000, 23200], [43199, 1], [100, 3]] as const) {
-      expect(wasm({start, count, args})).toEqual(js({start, count, args}));
+      expect(wasm({start, count, args, outer: []})).toEqual(js({start, count, args, outer: []}));
     }
   });
 });
@@ -113,16 +123,23 @@ describe('numbers as in Scratch', () => {
 
   it('stops at the item whose value cannot be used', () => {
     const divided: Expression = {op: 'divide', left: constant(1), right: item};
-    expect(run(divided, [2, 1, 0, 4])).toEqual({fault: 2});
+    expect(run(divided, [2, 1, 0, 4])).toEqual({fault: 2, why: 'number'});
     const root: Expression = {op: 'math', name: 'sqrt', value: item};
-    expect(run({op: 'lt', left: root, right: constant(1)}, [4, -1])).toEqual({fault: 1});
+    expect(run({op: 'lt', left: root, right: constant(1)}, [4, -1])).toEqual({fault: 1, why: 'number'});
     // Even in the half of a condition that does not matter.
-    expect(run({op: 'or', left: {op: 'true'}, right: {op: 'lt', left: root, right: constant(1)}}, [-1])).toEqual({fault: 0});
+    expect(run({op: 'or', left: {op: 'true'}, right: {op: 'lt', left: root, right: constant(1)}}, [-1])).toEqual({fault: 0, why: 'number'});
+  });
+
+  it('stops where a called function would refuse its argument', () => {
+    const half: Expression = {op: 'divide', left: item, right: constant(2)};
+    expect(run({op: 'checked', whole: true, value: half}, [4, 3])).toEqual({fault: 1, why: 'number'});
+    expect(run({op: 'checked', whole: false, value: half}, [4, 3])).toEqual([2, 1.5]);
+    expect(run({op: 'checked', whole: false, value: {op: 'divide', left: item, right: constant(0)}}, [1])).toEqual({fault: 0, why: 'number'});
   });
 
   it('passes booleans in and out', () => {
     const program: Program = {
-      version: 2, params: [{name: 'on', type: 'bool'}, num('n')], locals: [], result: 'bool',
+      version: 2, functions: [], outer: 0, params: [{name: 'on', type: 'bool'}, num('n')], locals: [], result: 'bool',
       body: [{op: 'return', value: {op: 'and', left: {op: 'param', index: 0, type: 'bool'}, right: {op: 'gt', left: {op: 'param', index: 1, type: 'num'}, right: constant(0)}}}]
     };
     expect(values(both({program, bindings: ['item', 'index']}, [1, 1, 0, 1], []))).toEqual([0, 1, 0, 1]);

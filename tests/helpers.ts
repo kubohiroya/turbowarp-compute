@@ -1,8 +1,9 @@
 import type {FunctionCallsPort, FunctionSource, SavedBlock, SavedBlocks} from '../src/function-port.js';
+import {lowerFunction, type Lowered, type Project} from '../src/lower.js';
 
 const ID = 'kubohiroyanamedfunctions';
 type Slot = string | number | boolean | Node;
-export interface Node {opcode: string; inputs?: Record<string, Slot | Node[]>; fields?: Record<string, string>}
+export interface Node {opcode: string; inputs?: Record<string, Slot | Node[]>; fields?: Record<string, string>; mutation?: unknown}
 
 /** Writes scripts down in short and saves them as the VM keeps them. */
 export const op = (name: string, ...values: Slot[]): Node => {
@@ -29,8 +30,9 @@ export function save(script: Node[]): SavedBlocks {
   const add = (node: Node): string => {
     const id = `b${++count}`;
     const block: SavedBlock = {id, opcode: node.opcode, next: null, inputs: {}, fields: {}};
+    if (node.mutation) block.mutation = node.mutation;
     blocks[id] = block;
-    for (const [name, value] of Object.entries(node.fields ?? {})) block.fields![name] = {value};
+    for (const [name, value] of Object.entries(node.fields ?? {})) block.fields![name] = {value, ...(name === 'VARIABLE' ? {id: `${value}-id`} : {})};
     for (const [name, value] of Object.entries(node.inputs ?? {})) {
       if (Array.isArray(value)) {
         if (value.length) block.inputs![name] = {block: stack(value), shadow: null};
@@ -62,6 +64,27 @@ export function source(params: Record<string, string>, name = 'f'): FunctionSour
     name, targetId: 'cat', blockId: 'hat',
     parameters: {type: 'object', properties: Object.fromEntries(Object.entries(params).map(([key, type]) => [key, {type}]))}
   };
+}
+
+export const CALL_OPCODE = `${ID}_callFunctionWithInputs`;
+export const variable = (name: string): Node => ({opcode: 'data_variable', fields: {VARIABLE: name}});
+/** `call name a (1) b (2)`, with the shape that the block keeps in its mutation. */
+export const call = (name: string, args: Record<string, Slot>): Node => ({
+  opcode: CALL_OPCODE,
+  inputs: Object.fromEntries(Object.values(args).map((value, index) => [`ARG${index + 1}`, value])),
+  mutation: {blockInfo: {namedFunction: {
+    name, parameters: Object.keys(args).map((key, index) => ({input: `ARG${index + 1}`, name: key, type: 'number'}))
+  }}}
+});
+/** Converts the first of these functions; the others can be called. Each one is in a sprite of its own. */
+export function lower(...functions: [FunctionSource, SavedBlocks][]): Lowered {
+  const placed = functions.map(([made], index) => ({...made, targetId: `sprite${index}`}));
+  const project: Project = {
+    port: {...port, resolve: (callee) => placed.find(({name}) => name === callee)},
+    callOpcode: CALL_OPCODE,
+    blocksOf: (id) => functions[Number(id.slice(6))]![1]
+  };
+  return lowerFunction(placed[0]!, project);
 }
 
 export const mandelbrot = [

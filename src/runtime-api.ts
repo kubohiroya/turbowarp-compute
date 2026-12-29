@@ -30,7 +30,12 @@ export interface ScratchApi {
 /** The part of the VM's runtime that is used here. */
 export interface RuntimeLike {
   on(event: string, listener: (...values: never[]) => void): void;
-  getTargetById(id: string): {id: string; blocks: {_blocks: SavedBlocks}} | undefined;
+  getTargetById(id: string): {
+    id: string;
+    blocks: {_blocks: SavedBlocks};
+    /** Finds a variable of this sprite or, failing that, of the stage. */
+    lookupVariableById(id: string): {value: unknown} | undefined;
+  } | undefined;
 }
 
 export interface BlockUtility {

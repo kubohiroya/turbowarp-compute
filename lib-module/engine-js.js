@@ -4,23 +4,25 @@ import { scratchMath, scratchMod } from './scratch-math.js';
  * generation, so it also works on a page that forbids `eval` and WebAssembly.
  */
 export function createJsEngine({ program, bindings }) {
-    const { params, locals } = program;
-    const values = new Float64Array(params.length + locals.length);
-    const body = compileStack(program.body, params.length);
-    return ({ start, count, items, args }) => {
+    const scope = { outer: [], functions: [] };
+    for (const called of program.functions)
+        scope.functions.push(compileFunction(called, scope));
+    const main = compileFunction(program, scope);
+    const values = [];
+    return ({ start, count, items, args, outer }) => {
         const results = new Float64Array(count);
+        scope.outer = outer;
         for (let at = 0; at < count; at++) {
-            values.fill(0, params.length);
             bindings.forEach((binding, index) => {
                 values[index] = binding === 'index' ? start + at
                     : binding === 'item' ? (items ? items[at] : start + at) : args[binding.arg];
             });
             try {
-                results[at] = finite(body(values));
+                results[at] = main(values);
             }
             catch (error) {
                 if (error === FAULT)
-                    return { fault: start + at };
+                    return { fault: start + at, why: 'number' };
                 throw error;
             }
         }
@@ -39,8 +41,23 @@ function finite(value) {
         throw FAULT;
     return value;
 }
-function compileStack(statements, firstLocal) {
-    const steps = statements.map((statement) => compileStatement(statement, firstLocal));
+function whole(value) {
+    if (!Number.isInteger(value))
+        throw FAULT;
+    return value;
+}
+function compileFunction({ params, locals, body: statements }, scope) {
+    // One frame is enough, as no function can call itself.
+    const frame = new Float64Array(params.length + locals.length);
+    const body = compileStack(statements, params.length, scope);
+    return (args) => {
+        frame.set(args);
+        frame.fill(0, params.length);
+        return finite(body(frame));
+    };
+}
+function compileStack(statements, firstLocal, scope) {
+    const steps = statements.map((statement) => compileStatement(statement, firstLocal, scope));
     return (values) => {
         for (const step of steps) {
             const result = step(values);
@@ -50,8 +67,8 @@ function compileStack(statements, firstLocal) {
         return undefined;
     };
 }
-function compileStatement(statement, firstLocal) {
-    const expression = (value) => compileExpression(value, firstLocal);
+function compileStatement(statement, firstLocal, scope) {
+    const expression = (value) => compileExpression(value, firstLocal, scope);
     switch (statement.op) {
         case 'set': {
             const value = expression(statement.value);
@@ -60,13 +77,13 @@ function compileStatement(statement, firstLocal) {
         }
         case 'if': {
             const condition = expression(statement.condition);
-            const then = compileStack(statement.then, firstLocal);
-            const otherwise = compileStack(statement.otherwise, firstLocal);
+            const then = compileStack(statement.then, firstLocal, scope);
+            const otherwise = compileStack(statement.otherwise, firstLocal, scope);
             return (values) => (condition(values) ? then(values) : otherwise(values));
         }
         case 'until': {
             const condition = expression(statement.condition);
-            const body = compileStack(statement.body, firstLocal);
+            const body = compileStack(statement.body, firstLocal, scope);
             return (values) => {
                 while (!condition(values)) {
                     const result = body(values);
@@ -78,7 +95,7 @@ function compileStatement(statement, firstLocal) {
         }
         case 'repeat': {
             const times = expression(statement.times);
-            const body = compileStack(statement.body, firstLocal);
+            const body = compileStack(statement.body, firstLocal, scope);
             return (values) => {
                 for (let left = clean(times(values)); left >= 0.5; left--) {
                     const result = body(values);
@@ -91,8 +108,8 @@ function compileStatement(statement, firstLocal) {
         case 'return': return expression(statement.value);
     }
 }
-function compileExpression(expression, firstLocal) {
-    const compile = (value) => compileExpression(value, firstLocal);
+function compileExpression(expression, firstLocal, scope) {
+    const compile = (value) => compileExpression(value, firstLocal, scope);
     switch (expression.op) {
         case 'const': {
             const { value } = expression;
@@ -109,6 +126,19 @@ function compileExpression(expression, firstLocal) {
             return (values) => values[index];
         }
         case 'number': return compile(expression.value);
+        case 'outer': {
+            const { index } = expression;
+            return () => scope.outer[index];
+        }
+        case 'checked': {
+            const value = compile(expression.value);
+            return expression.whole ? (values) => whole(value(values)) : (values) => finite(value(values));
+        }
+        case 'call': {
+            const called = scope.functions[expression.index];
+            const args = expression.args.map(compile);
+            return (values) => called(args.map((arg) => arg(values)));
+        }
         case 'not': {
             const value = compile(expression.value);
             return (values) => value(values) ^ 1;

@@ -25,20 +25,28 @@ export function parametersOf(source) {
         throw new ComputeError('NOT_CONVERTIBLE', `Argument ${name} of ${source.name} must be a number or a boolean.`);
     });
 }
+/** The JSON Schema type of an argument. */
+export function ruleOf(source, name) {
+    return String(source.parameters.properties[name]?.type);
+}
 /** Turns the script of a function into a program, or throws a ComputeError that names the block in the way. */
-export function lowerFunction(source, blocks, port) {
-    return new Lowering(source, blocks, port).run();
+export function lowerFunction(source, project) {
+    const shared = { project, functions: [], known: new Map(), outer: [], count: 0 };
+    const body = new Lowering(source, shared).run();
+    return { program: { version: 2, ...body, functions: shared.functions, outer: shared.outer.length }, outer: shared.outer };
 }
 class Lowering {
-    constructor(source, blocks, port) {
+    constructor(source, shared) {
         this.source = source;
-        this.blocks = blocks;
-        this.port = port;
+        this.shared = shared;
         this.locals = new Map();
-        this.count = 0;
         this.params = parametersOf(source);
+        this.blocks = shared.project.blocksOf(source.targetId);
+        this.port = shared.project.port;
     }
     run() {
+        const key = keyOf(this.source);
+        this.shared.known.set(key, 'converting');
         const hat = this.blocks[this.source.blockId];
         if (!hat)
             throw new ComputeError('NOT_CONVERTIBLE', `The script of ${this.source.name} is gone.`);
@@ -46,8 +54,12 @@ class Lowering {
         if (!returns || this.result === undefined) {
             this.fail(hat, 'Not every way through the function ends in a return block');
         }
+        const returned = this.source.returns?.type;
+        if (returned !== undefined && (this.result === 'bool' ? returned !== 'boolean' : returned !== 'number' && returned !== 'integer')) {
+            throw new ComputeError('NOT_CONVERTIBLE', `${this.source.name} is defined to return ${JSON.stringify(returned)}, `
+                + `but its blocks return a ${this.result === 'bool' ? 'boolean' : 'number'}.`);
+        }
         return {
-            version: 2,
             params: this.params,
             locals: [...this.locals.values()].map(({ type }) => type),
             result: this.result,
@@ -134,6 +146,10 @@ class Lowering {
                 this.fail(block, `${JSON.stringify(text)} is not a number`);
             return { op: 'const', value: Number(text) };
         }
+        if (opcode === 'data_variable')
+            return this.variable(block);
+        if (opcode === this.shared.project.callOpcode)
+            return this.call(block, assigned, depth);
         if (opcode === LOCAL.get) {
             const name = this.literal(block, 'VAR');
             const local = this.locals.get(name);
@@ -168,6 +184,51 @@ class Lowering {
             this.fail(block, `${name} is empty`);
         return this.expression(id, assigned, depth + 1);
     }
+    variable(block) {
+        const { id, value } = block.fields?.VARIABLE ?? {};
+        if (typeof id !== 'string')
+            this.fail(block, 'The variable is missing');
+        const { targetId } = this.source;
+        const { outer } = this.shared;
+        const found = outer.findIndex((other) => other.id === id && other.targetId === targetId);
+        return { op: 'outer', index: found >= 0 ? found : outer.push({ targetId, id, name: String(value) }) - 1 };
+    }
+    /** The block carries the name of the function and which input holds which argument. */
+    call(block, assigned, depth) {
+        const saved = block.mutation
+            ?.blockInfo?.namedFunction;
+        if (typeof saved?.name !== 'string' || !Array.isArray(saved.parameters))
+            this.fail(block, 'The function to call is missing');
+        const source = this.port.resolve(saved.name, this.source.targetId);
+        if (!source)
+            this.fail(block, `There is no function ${saved.name} here`);
+        const inputs = new Map(saved.parameters.map(({ input, name }) => [name, input]));
+        const { shared } = this;
+        const key = keyOf(source);
+        if (shared.known.get(key) === 'converting')
+            this.fail(block, `${source.name} calls itself`);
+        let index = shared.known.get(key);
+        if (index === undefined) {
+            const body = new Lowering(source, shared).run();
+            index = shared.functions.push(body) - 1;
+            shared.known.set(key, index);
+        }
+        const { params, result } = shared.functions[index];
+        if (inputs.size !== params.length || params.some(({ name }) => !inputs.has(name))) {
+            this.fail(block, `The arguments of ${source.name} have changed since this block was made`);
+        }
+        const args = params.map(({ name, type }) => {
+            const input = inputs.get(name);
+            if (type === 'bool')
+                return this.condition(block, input, assigned, depth);
+            const value = this.input(block, input, assigned, depth);
+            if (typeOf(value) === 'bool')
+                this.fail(block, `Argument ${name} of ${source.name} must be a number`);
+            return { op: 'checked', whole: ruleOf(source, name) === 'integer', value };
+        });
+        const called = { op: 'call', index, type: result, args };
+        return source.returns?.type === 'integer' ? { op: 'checked', whole: true, value: called } : called;
+    }
     /** An empty slot for a condition counts as false. */
     condition(block, name, assigned, depth) {
         if (!block.inputs?.[name]?.block)
@@ -195,11 +256,12 @@ class Lowering {
         const block = this.blocks[id];
         if (!block)
             throw new ComputeError('NOT_CONVERTIBLE', `Block ${id} is missing.`, { blockId: id });
-        if (++this.count > MAX_BLOCKS || depth > MAX_DEPTH)
+        if (++this.shared.count > MAX_BLOCKS || depth > MAX_DEPTH)
             this.fail(block, 'The function is too large');
         return block;
     }
 }
+const keyOf = ({ targetId, blockId }) => JSON.stringify([targetId, blockId]);
 function asNumber(value) {
     return typeOf(value) === 'bool' ? { op: 'number', value } : value;
 }

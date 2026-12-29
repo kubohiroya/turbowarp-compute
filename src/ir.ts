@@ -21,7 +21,13 @@ export type Expression =
   | {op: 'and' | 'or'; left: Expression; right: Expression}
   | {op: 'not'; value: Expression}
   /** A boolean used as a number: 1 or 0. */
-  | {op: 'number'; value: Expression};
+  | {op: 'number'; value: Expression}
+  /** A value from outside the function that was read when the task started; always a number. */
+  | {op: 'outer'; index: number}
+  /** Stops the task unless the value is a finite number, and a whole one if asked. */
+  | {op: 'checked'; whole: boolean; value: Expression}
+  /** Calls one of `Program.functions`. */
+  | {op: 'call'; index: number; type: ValueType; args: readonly Expression[]};
 
 export type Statement =
   | {op: 'set'; index: number; value: Expression}
@@ -30,8 +36,7 @@ export type Statement =
   | {op: 'repeat'; times: Expression; body: Statement[]}
   | {op: 'return'; value: Expression};
 
-export interface Program {
-  readonly version: 2;
+export interface FunctionBody {
   readonly params: readonly {readonly name: string; readonly type: ValueType}[];
   /** Local variables. They start at 0. */
   readonly locals: readonly ValueType[];
@@ -39,9 +44,17 @@ export interface Program {
   readonly body: readonly Statement[];
 }
 
+export interface Program extends FunctionBody {
+  readonly version: 2;
+  /** Functions that are called. Each one calls only those before it, so there is no recursion. */
+  readonly functions: readonly FunctionBody[];
+  /** How many values from outside there are. */
+  readonly outer: number;
+}
+
 export function typeOf(expression: Expression): ValueType {
   switch (expression.op) {
-    case 'param': case 'local': return expression.type;
+    case 'param': case 'local': case 'call': return expression.type;
     case 'true': case 'false': case 'lt': case 'gt': case 'equals': case 'and': case 'or': case 'not': return 'bool';
     default: return 'num';
   }

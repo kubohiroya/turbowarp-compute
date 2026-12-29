@@ -40,6 +40,24 @@ export type Expression = {
  | {
     op: 'number';
     value: Expression;
+}
+/** A value from outside the function that was read when the task started; always a number. */
+ | {
+    op: 'outer';
+    index: number;
+}
+/** Stops the task unless the value is a finite number, and a whole one if asked. */
+ | {
+    op: 'checked';
+    whole: boolean;
+    value: Expression;
+}
+/** Calls one of `Program.functions`. */
+ | {
+    op: 'call';
+    index: number;
+    type: ValueType;
+    args: readonly Expression[];
 };
 export type Statement = {
     op: 'set';
@@ -62,8 +80,7 @@ export type Statement = {
     op: 'return';
     value: Expression;
 };
-export interface Program {
-    readonly version: 2;
+export interface FunctionBody {
     readonly params: readonly {
         readonly name: string;
         readonly type: ValueType;
@@ -72,5 +89,12 @@ export interface Program {
     readonly locals: readonly ValueType[];
     readonly result: ValueType;
     readonly body: readonly Statement[];
+}
+export interface Program extends FunctionBody {
+    readonly version: 2;
+    /** Functions that are called. Each one calls only those before it, so there is no recursion. */
+    readonly functions: readonly FunctionBody[];
+    /** How many values from outside there are. */
+    readonly outer: number;
 }
 export declare function typeOf(expression: Expression): ValueType;

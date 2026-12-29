@@ -1,5 +1,7 @@
 /** The port of TurboWarp-Named-Functions, as far as this extension uses it. */
 export declare const FUNCTION_CALLS_PORT: unique symbol;
+/** Names the opcode of the `call` blocks that have one input for each argument. */
+export declare const CALL_BLOCKS_PORT: unique symbol;
 export interface SavedBlock {
     id: string;
     opcode: string;
@@ -11,6 +13,7 @@ export interface SavedBlock {
     }>;
     fields?: Record<string, {
         value?: unknown;
+        id?: unknown;
     }>;
     mutation?: unknown;
 }

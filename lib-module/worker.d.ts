@@ -1,5 +1,6 @@
+import type { ComputeErrorCode } from './errors.js';
 import type { Kernel, Range, RangeResult } from './kernel.js';
-export type EngineName = 'js' | 'wasm';
+export type EngineName = 'js' | 'wasm' | 'webgpu';
 export type EngineChoice = EngineName | 'auto';
 export interface RangeRequest {
     /** Names a kernel together with the engine chosen for it. */
@@ -11,13 +12,17 @@ export interface RangeRequest {
     };
     range: Range;
 }
-export type RangeResponse = RangeResult & {
+/** `failed` is about the engine and not about one item. */
+export type RangeResponse = (RangeResult | {
+    failed: ComputeErrorCode;
+    message: string;
+}) & {
     engine: EngineName;
     ms: number;
 };
 /** Plain functions, so tests can use them without a Worker. */
 export declare function createComputeWorker(): {
-    run({ id, prepare, range }: RangeRequest): RangeResponse;
+    run({ id, prepare, range }: RangeRequest): Promise<RangeResponse>;
 };
 export type ComputeWorker = ReturnType<typeof createComputeWorker>;
 export declare const exposeComputeWorker: () => void;

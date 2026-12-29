@@ -8,6 +8,8 @@ Run a function made of blocks on thousands of numbers at once. The blocks are co
 
 [Open the Mandelbrot sample in TurboWarp Plus Editor](https://kubohiroya.github.io/turbowarp-plus-editor/editor.html?lang=en&project_url=https%3A%2F%2Fkubohiroya.github.io%2Fturbowarp-compute%2Fsamples%2Fmandelbrot.sb3) · [Download the SB3](https://kubohiroya.github.io/turbowarp-compute/samples/mandelbrot.sb3)
 
+[Compare JavaScript, WebAssembly and WebGPU side by side](https://kubohiroya.github.io/turbowarp-plus-editor/editor.html?lang=en&project_url=https%3A%2F%2Fkubohiroya.github.io%2Fturbowarp-compute%2Fsamples%2Fmandelbrot-compare.sb3) · [Download the SB3](https://kubohiroya.github.io/turbowarp-compute/samples/mandelbrot-compare.sb3): choose width, height and limit, and the green flag starts all three at once. Press 1 to run them one after another, which gives the times of each engine alone.
+
 ## What it does
 
 1. Define a function with [TurboWarp-Named-Functions](https://github.com/kubohiroya/turbowarp-named-functions) that takes numbers or booleans and returns one.
@@ -33,8 +35,10 @@ The function that receives the results runs like any other script. To draw thous
 - Numbers, function arguments, arithmetic, `mod`, `round`, comparisons, `and`, `or`, `not`, and the math block (`abs`, `sqrt`, `sin`, …)
 - `if`, `if else`, `repeat`, `repeat until`, and `return`
 - Thread variables of the Temporary Variables extension: set, change, and read
+- Reading an ordinary variable that holds a number. Every item sees the value it had when the task started.
+- `call` blocks with one input for each argument, if the other function can be converted too and no function calls itself
 
-Anything else is refused, and the error names the block: ordinary variables and lists, text, random numbers, sprites, calls of other functions. So is a way through the function without `return`, and a thread variable that may be read before it is set.
+Anything else is refused, and the error names the block: setting ordinary variables, lists, text, random numbers, sprites, calls that take JSON. So is a way through the function without `return`, and a thread variable that may be read before it is set.
 
 ### Results
 
@@ -42,17 +46,26 @@ Anything else is refused, and the error names the block: ordinary variables and 
 - An item whose result is not a finite number, or that compares such a value, fails the task. The error gives its number, counted from 0.
 - The stop button, the green flag and deleting the clone cancel its tasks; the function to call afterwards is not called.
 
+### WebGPU
+
+Choose `WebGPU` for long work on many items; for little work, starting the GPU takes longer than it saves. `auto` never chooses it, and it is never replaced by another engine, because its results differ slightly:
+
+- Numbers have 32 bits, about 7 digits. Items, arguments, variables and constants that are whole numbers above 16,777,216, or too large, are refused at the start.
+- Where Scratch goes on with infinity or 0, such as after dividing by 0 or `sqrt` of -1, the task fails and names the item.
+- One item may go round its loops 100,000 times in all.
+- It needs a browser with WebGPU and a page from HTTPS. Otherwise the task fails with `UNAVAILABLE`.
+
 ## Requirements and safety
 
 - The extension runs unsandboxed, because it reads the blocks of the function.
 - TurboWarp-Named-Functions 0.22.0 or newer must be in the project.
 - An array can have up to 100,000 items, 16 tasks can wait, and a task may take 30 seconds.
 - Only the `type` of an argument is checked, not other rules of its schema.
-- WebGPU and handwritten WebAssembly or WGSL are planned but not available ([design, in Japanese](docs/design.ja.md)).
+- Handwritten WebAssembly or WGSL is planned but not available ([design, in Japanese](docs/design.ja.md)).
 
 ## Load the extension
 
-After the first npm release, load it unsandboxed from `https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-compute@0.1.0/dist/compute.js`. Until then, build it and load the file `dist/compute.js`.
+Load it unsandboxed from `https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-compute@0.2.0/dist/compute.js`. WebGPU, variables and calls need 0.2.0 or newer.
 
 ## Block reference
 
@@ -123,7 +136,7 @@ Reports the number of the task that was started last.
 
 ### `[INFO] of task [TASK]`
 
-Reports the state (queued, running, done, failed or cancelled), the percentage done, the engine that really ran (wasm or js), the time in milliseconds, or the error of a task. The last 100 finished tasks are kept.
+Reports the state (queued, running, done, failed or cancelled), the percentage done, the engine that really ran (wasm, js or webgpu), the time in milliseconds, or the error of a task. The last 100 finished tasks are kept.
 
 | Property | Value |
 |---|---|

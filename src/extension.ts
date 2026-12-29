@@ -1,14 +1,15 @@
 import {extensionConfig} from './config.js';
 import definitions from './block-definitions.json' with {type: 'json'};
 import {ComputeError} from './errors.js';
-import {FUNCTION_CALLS_PORT, type FunctionCallsPort, type FunctionSource} from './function-port.js';
+import {CALL_BLOCKS_PORT, FUNCTION_CALLS_PORT, type FunctionCallsPort, type FunctionSource} from './function-port.js';
 import {bindArguments, readCount, readItems, type TaskInput} from './input.js';
 import type {Program} from './ir.js';
 import {isJapanese, japaneseLabels, japaneseMenuTexts} from './japanese-labels.js';
-import {lowerFunction} from './lower.js';
+import {lowerFunction, type Lowered, type OuterVariable} from './lower.js';
 import {TaskManager, type TaskHandle, type TaskOutcome} from './manager.js';
 import {makeWorker} from './make-worker.js';
 import type {BlockUtility, RuntimeLike, ScratchApi, TurboWarpExtension} from './runtime-api.js';
+import {checkSinglePrecision} from './single-precision.js';
 import type {EngineChoice} from './worker.js';
 
 interface DefinitionArgument {
@@ -188,10 +189,13 @@ export class ComputeExtension implements TurboWarpExtension {
     };
     this.error = '';
     try {
-      const {source, program} = this.convert(args.FUNCTION, targetId);
+      const {source, program, outer: variables} = this.convert(args.FUNCTION, targetId);
       const {bindings, args: values, itemRule} = bindArguments(source, program.params, args.ARGS, counted);
       const engine = readEngine(this.scratch.Cast.toString(args.ENGINE));
-      task.handle = this.manager.submit({kernel: {program, bindings}, input: input(itemRule), args: values, engine}, {
+      const outer = variables.map((variable) => this.read(variable));
+      const items = input(itemRule);
+      if (engine === 'webgpu') checkSinglePrecision(program, items, [...values, ...outer]);
+      task.handle = this.manager.submit({kernel: {program, bindings}, input: items, args: values, outer, engine}, {
         onStarted: () => { task.state = 'running'; },
         onProgress: (done, total) => { task.progress = Math.floor((done / total) * 100); },
         onSettled: (outcome) => {
@@ -221,20 +225,26 @@ export class ComputeExtension implements TurboWarpExtension {
     });
   }
 
-  private convert(name: unknown, targetId: string): {source: FunctionSource; program: Program} {
+  private convert(name: unknown, targetId: string): Lowered & {source: FunctionSource} {
     const port = this.port();
     if (!port) throw noPort();
     const callee = this.scratch.Cast.toString(name);
     const source = port.resolve(callee, targetId);
     if (!source) throw new ComputeError('INVALID_INPUT', `There is no function ${callee} here.`);
-    const blocks = this.runtime?.getTargetById(source.targetId)?.blocks._blocks ?? {};
-    const program = lowerFunction(source, blocks, port);
-    const returns = source.returns?.type;
-    if (returns !== undefined && (program.result === 'bool' ? returns !== 'boolean' : returns !== 'number' && returns !== 'integer')) {
-      throw new ComputeError('NOT_CONVERTIBLE',
-        `${source.name} is defined to return ${JSON.stringify(returns)}, but its blocks return a ${program.result === 'bool' ? 'boolean' : 'number'}.`);
+    const calls = (this.runtime as unknown as Record<symbol, {opcode: string} | undefined>)[CALL_BLOCKS_PORT];
+    return {source, ...lowerFunction(source, {
+      port, callOpcode: calls?.opcode, blocksOf: (id) => this.runtime?.getTargetById(id)?.blocks._blocks ?? {}
+    })};
+  }
+
+  /** A variable that holds a number, as a number or as typed text. */
+  private read({targetId, id, name}: OuterVariable): number {
+    const value = this.runtime?.getTargetById(targetId)?.lookupVariableById(id)?.value;
+    const number = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+    if (typeof number !== 'number' || !Number.isFinite(number)) {
+      throw new ComputeError('INVALID_INPUT', `The variable ${name} must hold a number.`);
     }
-    return {source, program};
+    return number;
   }
 
   private port(): FunctionCallsPort | undefined {
@@ -262,7 +272,7 @@ function results(values: Float64Array, program: Program, source: FunctionSource)
 }
 
 function readEngine(value: string): EngineChoice {
-  if (value === 'auto' || value === 'wasm' || value === 'js') return value;
+  if (value === 'auto' || value === 'wasm' || value === 'js' || value === 'webgpu') return value;
   throw new ComputeError('INVALID_INPUT', `There is no engine ${value}.`);
 }
 

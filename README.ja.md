@@ -8,6 +8,8 @@
 
 [マンデルブロのサンプルをTurboWarp Plus Editorで開く](https://kubohiroya.github.io/turbowarp-plus-editor/editor.html?lang=ja&project_url=https%3A%2F%2Fkubohiroya.github.io%2Fturbowarp-compute%2Fsamples%2Fmandelbrot.sb3) · [SB3をダウンロード](https://kubohiroya.github.io/turbowarp-compute/samples/mandelbrot.sb3)
 
+[JavaScript・WebAssembly・WebGPUを並べて比べる](https://kubohiroya.github.io/turbowarp-plus-editor/editor.html?lang=ja&project_url=https%3A%2F%2Fkubohiroya.github.io%2Fturbowarp-compute%2Fsamples%2Fmandelbrot-compare.sb3) · [SB3をダウンロード](https://kubohiroya.github.io/turbowarp-compute/samples/mandelbrot-compare.sb3)：幅・高さ・上限を決めて緑の旗を押すと、3つを同時に始めます。1キーを押すと1つずつ計算し、それぞれ単独の時間が分かります。
+
 ## できること
 
 1. [TurboWarp-Named-Functions](https://github.com/kubohiroya/turbowarp-named-functions)で、数値か真偽値を受け取って1つ返す関数を定義します。
@@ -33,8 +35,10 @@
 - 数値、関数の引数、四則、余り、四捨五入、比較、かつ・または・ではない、数学のブロック（絶対値、平方根、sin など）
 - もし、もし〜でなければ、回数の繰り返し、〜まで繰り返す、return
 - Temporary Variables 拡張のスレッド変数（設定・変更・読み取り）
+- 数が入った普通の変数の読み取り。どの項目でも、計算を開始したときの値になります。
+- 引数ごとに入力欄がある「呼ぶ」ブロック。呼ばれる関数も変換でき、自分自身を呼ばないことが条件です。
 
-ほかのブロックは断り、どのブロックが原因かをエラーで示します。普通の変数とリスト、文字列、乱数、スプライトの操作、ほかの関数の呼び出しがこれに当たります。`return` を通らない経路や、設定前に読まれうるスレッド変数があるときも断ります。
+ほかのブロックは断り、どのブロックが原因かをエラーで示します。普通の変数の変更、リスト、文字列、乱数、スプライトの操作、引数をJSONで渡す呼び出しがこれに当たります。`return` を通らない経路や、設定前に読まれうるスレッド変数があるときも断ります。
 
 ### 結果
 
@@ -42,17 +46,26 @@
 - 有限の数にならない結果や、数にならない値の比較があると、計算全体が失敗します。エラーには、その項目の番号（0から）が出ます。
 - 停止ボタン、緑の旗、クローンの削除で計算を取り消します。このとき、終わったら呼ぶ関数は呼びません。
 
+### WebGPU
+
+たくさんの項目に長い計算をするときは、実行先に「WebGPU」を選びます。軽い計算では、GPUの準備のほうが長くかかります。結果が少し変わるため、「自動」では選ばれず、使えないときにほかの実行先へ切り替えることもありません。
+
+- 数は32ビット（約7桁）です。16,777,216を超える整数や大きすぎる数が、項目・引数・変数・関数の中の数にあると、開始前に断ります。
+- 0での割り算や -1 の平方根のように、Scratchなら無限大や0として続く計算では、項目の番号を示して失敗します。
+- 1つの項目が繰り返せるのは、全部の繰り返しを合わせて10万回までです。
+- WebGPUが使えるブラウザーと、HTTPSのページが必要です。使えないときは `UNAVAILABLE` で失敗します。
+
 ## 条件と安全性
 
 - 関数のブロックを読むため、サンドボックスなしで動きます。
 - 作品にTurboWarp-Named-Functions 0.22.0以降が必要です。
 - 配列は10万件まで、待てる計算は16個まで、1つの計算は30秒までです。
 - 引数は `type` だけを調べ、Schemaのほかの制限は調べません。
-- WebGPUと、手書きのWebAssembly・WGSLは計画中で、まだ使えません（[設計](docs/design.ja.md)）。
+- 手書きのWebAssembly・WGSLは計画中で、まだ使えません（[設計](docs/design.ja.md)）。
 
 ## 読み込み方
 
-npmで初版を公開した後は、`https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-compute@0.1.0/dist/compute.js` をサンドボックスなしで読み込みます。それまでは、ビルドした `dist/compute.js` を使います。
+`https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-compute@0.2.0/dist/compute.js` をサンドボックスなしで読み込みます。WebGPU、変数の読み取り、関数の呼び出しには0.2.0以降が必要です。
 
 各ブロックの詳細は[ブロック一覧（英語）](README.md#block-reference)にあります。
 

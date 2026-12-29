@@ -8,7 +8,7 @@ import {createComputeWorker, type RangeRequest, type RangeResponse} from '../src
 class FakeWorker extends EventTarget {
   public static all: FakeWorker[] = [];
   public terminated = false;
-  public asked: {request: RangeRequest; answer: () => void; refuse: (error: Error) => void}[] = [];
+  public asked: {request: RangeRequest; answer: (made?: RangeResponse) => void; refuse: (error: Error) => void}[] = [];
   private readonly channel = new MessageChannel();
 
   public constructor(private readonly automatic: boolean) {
@@ -17,7 +17,7 @@ class FakeWorker extends EventTarget {
     const real = createComputeWorker();
     expose({
       run: (request: RangeRequest) => new Promise<RangeResponse>((resolve, reject) => {
-        const answer = () => { try { resolve(real.run(request)); } catch (error) { reject(error as Error); } };
+        const answer = (made?: RangeResponse) => resolve(made ?? real.run(request));
         if (this.automatic) answer();
         else this.asked.push({request, answer, refuse: reject});
       })
@@ -39,7 +39,7 @@ class FakeWorker extends EventTarget {
 
 const kernel = (factor: number): Kernel => ({
   program: {
-    version: 2, params: [{name: 'x', type: 'num'}], locals: [], result: 'num',
+    version: 2, functions: [], outer: 0, params: [{name: 'x', type: 'num'}], locals: [], result: 'num',
     body: [{op: 'return', value: {op: 'divide', left: {op: 'const', value: factor}, right: {op: 'param', index: 0, type: 'num'}}}]
   },
   bindings: ['item']
@@ -174,6 +174,42 @@ describe('the task manager', () => {
     expect(await settled).toMatchObject({state: 'failed', error: {code: 'UNAVAILABLE', message: 'WebAssembly cannot be used here'}});
   });
 
+  it('shares the Workers evenly between a slow task and a quick one', async () => {
+    const to = manager({automatic: false});
+    submit(to, items(...Array<number>(8).fill(1)));
+    const quick = submit(to, {...items(...Array<number>(8).fill(2)), kernel: kernel(6)});
+    await asked(0); await asked(1);
+    // The slow task took both. One Worker comes free, and from then on works for the quick task alone.
+    for (let index = 0; index <= 8; index++) { await asked(1, index + 1); FakeWorker.all[1]!.asked[index]!.answer(); }
+    expect(await quick.settled).toMatchObject({state: 'done', values: new Float64Array(8).fill(3)});
+    expect(FakeWorker.all[0]!.asked).toHaveLength(1);
+  });
+
+  it('gives the GPU one Worker of its own and short ranges', async () => {
+    const to = manager({automatic: false, workers: 1});
+    const gpu = submit(to, {...items(1), input: {count: 40_000}, engine: 'webgpu'});
+    const also = submit(to, {...items(1), engine: 'webgpu'});
+    const cpu = submit(to, items(3));
+    await asked(0); await asked(1);
+    expect(to.liveWorkers).toBe(2);
+    FakeWorker.all[1]!.asked[0]!.answer();
+    expect(await cpu.settled).toMatchObject({state: 'done'});
+    const {start, count} = FakeWorker.all[0]!.asked[0]!.request.range;
+    expect([start, count <= 16_384]).toEqual([0, true]);
+    // The device goes, and the task that waited still runs.
+    FakeWorker.all[0]!.asked[0]!.answer({failed: 'DEVICE_LOST', message: 'gone', engine: 'webgpu', ms: 1});
+    expect(await gpu.settled).toMatchObject({state: 'failed', error: {code: 'DEVICE_LOST', message: 'gone'}, stats: {engine: 'webgpu'}});
+    await asked(0, 2); FakeWorker.all[0]!.asked[1]!.answer({values: Float64Array.of(12), engine: 'webgpu', ms: 1});
+    expect(await also.settled).toMatchObject({state: 'done', values: Float64Array.of(12)});
+  });
+
+  it('names the item that repeats too often for the GPU', async () => {
+    const to = manager({automatic: false});
+    const {settled} = submit(to, {...items(1), engine: 'webgpu'});
+    await asked(0); FakeWorker.all[0]!.asked[0]!.answer({fault: 0, why: 'rounds', engine: 'webgpu', ms: 1});
+    expect(await settled).toMatchObject({error: {code: 'LIMIT', place: {item: 0}}});
+  });
+
   it('refuses more tasks than it can hold', () => {
     const to = manager({automatic: false, maxTasks: 1});
     submit(to, items(1));
@@ -198,14 +234,18 @@ describe('the task manager', () => {
 });
 
 describe('the engine choice', () => {
-  const request = (engine: 'auto' | 'wasm'): RangeRequest => ({id: 'k', prepare: {kernel: kernel(12), engine}, range: {start: 0, count: 1, items: Float64Array.of(4), args: []}});
-  it('uses JavaScript in place of WebAssembly only for auto', () => {
+  const request = (engine: 'auto' | 'wasm' | 'webgpu'): RangeRequest => ({id: 'k', prepare: {kernel: kernel(12), engine}, range: {start: 0, count: 1, items: Float64Array.of(4), args: [], outer: []}});
+  it('uses JavaScript in place of WebAssembly only for auto', async () => {
     vi.stubGlobal('WebAssembly', undefined);
     try {
-      expect(createComputeWorker().run(request('auto'))).toMatchObject({engine: 'js', values: Float64Array.of(3)});
-      expect(() => createComputeWorker().run(request('wasm'))).toThrow('WebAssembly cannot be used here');
+      expect(await createComputeWorker().run(request('auto'))).toMatchObject({engine: 'js', values: Float64Array.of(3)});
+      await expect(createComputeWorker().run(request('wasm'))).rejects.toThrow('WebAssembly cannot be used here');
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it('uses nothing in place of WebGPU', async () => {
+    expect(await createComputeWorker().run(request('webgpu'))).toMatchObject({engine: 'webgpu', failed: 'UNAVAILABLE'});
   });
 });

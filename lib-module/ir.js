@@ -4,7 +4,8 @@ export const MATH_FUNCTIONS = [
 export function typeOf(expression) {
     switch (expression.op) {
         case 'param':
-        case 'local': return expression.type;
+        case 'local':
+        case 'call': return expression.type;
         case 'true':
         case 'false':
         case 'lt':

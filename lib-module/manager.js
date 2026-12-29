@@ -1,8 +1,11 @@
 import { releaseProxy, wrap } from 'comlink';
+import { MAX_ROUNDS } from './engine-wgsl.js';
 import { ComputeError } from './errors.js';
 export const DEFAULT_TIMEOUT_MS = 30000;
 /** Ranges for each Worker: enough to even out items of different cost. */
 const RANGES_PER_WORKER = 4;
+/** Few enough that one submission to a GPU, which cannot be stopped, is short. */
+export const GPU_RANGE = 16384;
 /** A Worker keeps every kernel it was sent. It is replaced after this many. */
 const MAX_KERNELS = 64;
 /**
@@ -17,7 +20,7 @@ export class TaskManager {
         this.kernelIds = new Map();
         this.nextId = 1;
         const cores = globalThis.navigator?.hardwareConcurrency ?? 2;
-        this.size = Math.max(1, options.workers ?? Math.min(4, cores - 1));
+        this.size = { cpu: Math.max(1, options.workers ?? Math.min(4, cores - 1)), gpu: 1 };
         this.now = options.now ?? (() => performance.now());
     }
     get pendingTasks() {
@@ -31,9 +34,10 @@ export class TaskManager {
         if (this.tasks.size >= max)
             throw new ComputeError('QUEUE_FULL', `${max} tasks are waiting already.`);
         const total = 'items' in request.input ? request.input.items.length : request.input.count;
+        const lane = request.engine === 'webgpu' ? 'gpu' : 'cpu';
         const task = {
-            id: this.nextId++, request, kernelId: this.kernelId(request), callbacks, total,
-            values: new Float64Array(total), waiting: ranges(total, this.size * RANGES_PER_WORKER),
+            id: this.nextId++, request, lane, kernelId: this.kernelId(request), callbacks, total,
+            values: new Float64Array(total), waiting: ranges(total, lane === 'gpu' ? Math.ceil(total / GPU_RANGE) : this.size.cpu * RANGES_PER_WORKER),
             done: 0, submitted: this.now(), workMs: 0, engine: undefined, timer: undefined
         };
         this.tasks.set(task.id, task);
@@ -66,34 +70,43 @@ export class TaskManager {
         this.kernelIds.set(key, id);
         return id;
     }
-    /** Gives waiting ranges to free Workers, one task after the other. */
+    slotsOf(lane) {
+        return [...this.slots].filter((slot) => slot.lane === lane);
+    }
+    /** Gives waiting ranges to free Workers. */
     pump() {
         for (;;) {
-            const task = [...this.tasks.values()].find(({ waiting }) => waiting.length > 0);
+            // The task that holds the fewest Workers comes first, so a slow one does not hold up a quick one.
+            let task, fewest = Infinity;
+            for (const candidate of this.tasks.values()) {
+                const slots = this.slotsOf(candidate.lane);
+                const held = slots.filter((slot) => slot.task === candidate).length;
+                const free = slots.length < this.size[candidate.lane] || slots.some((slot) => !slot.task);
+                if (candidate.waiting.length > 0 && free && held < fewest)
+                    [task, fewest] = [candidate, held];
+            }
             if (!task)
                 return;
-            let slot = [...this.slots].find((candidate) => !candidate.task);
-            if (!slot && this.slots.size < this.size) {
+            let slot = this.slotsOf(task.lane).find((candidate) => !candidate.task);
+            if (!slot) {
                 try {
-                    slot = this.start();
+                    slot = this.start(task.lane);
                 }
                 catch (error) {
                     this.settle(task, new ComputeError('UNAVAILABLE', `A Worker cannot be started here: ${messageOf(error)}`));
                     continue;
                 }
             }
-            if (!slot)
-                return;
-            // The next free Worker looks at another task first, so a long one does not hold up the rest.
+            // Among tasks that hold as many, the next free Worker looks at another one first.
             this.tasks.delete(task.id);
             this.tasks.set(task.id, task);
             void this.run(slot, task, task.waiting.shift());
         }
     }
-    start() {
+    start(lane) {
         const worker = this.options.createWorker();
         const slot = {
-            worker, api: wrap(worker), kernels: new Set(), task: undefined, proven: false, idle: undefined, fail: undefined
+            lane, worker, api: wrap(worker), kernels: new Set(), task: undefined, proven: false, idle: undefined, fail: undefined
         };
         const lost = (event) => {
             const detail = event.message;
@@ -109,7 +122,7 @@ export class TaskManager {
     async run(slot, task, { start, count }) {
         clearTimeout(slot.idle);
         slot.task = task;
-        const { kernel, engine, input, args, timeoutMs = DEFAULT_TIMEOUT_MS } = task.request;
+        const { kernel, engine, input, args, outer = [], timeoutMs = DEFAULT_TIMEOUT_MS } = task.request;
         if (task.timer === undefined) {
             task.timer = setTimeout(() => this.settle(task, new ComputeError('TIMEOUT', `The task did not finish within ${timeoutMs / 1000} seconds.`)), timeoutMs);
             guard(() => task.callbacks.onStarted?.());
@@ -121,7 +134,7 @@ export class TaskManager {
             const response = await Promise.race([failed, slot.api.run({
                     id: task.kernelId,
                     ...(known ? {} : { prepare: { kernel, engine } }),
-                    range: { start, count, args, ...('items' in input ? { items: input.items.slice(start, start + count) } : {}) }
+                    range: { start, count, args, outer, ...('items' in input ? { items: input.items.slice(start, start + count) } : {}) }
                 })]);
             slot.proven = true;
             this.free(slot);
@@ -142,7 +155,15 @@ export class TaskManager {
             return;
         task.engine = response.engine;
         task.workMs += response.ms;
+        if ('failed' in response) {
+            this.settle(task, new ComputeError(response.failed, response.message));
+            return;
+        }
         if ('fault' in response) {
+            if (response.why === 'rounds') {
+                this.settle(task, new ComputeError('LIMIT', `Item ${response.fault} (from 0) repeats more than ${MAX_ROUNDS} times, which is too long for WebGPU.`, { item: response.fault }));
+                return;
+            }
             this.settle(task, new ComputeError('NUMERIC', `Item ${response.fault} (from 0) gives a value that is not a finite number, or compares one.`, { item: response.fault }));
             return;
         }

@@ -1,9 +1,11 @@
 import {expose, transfer} from 'comlink';
+import type {ComputeErrorCode} from './errors.js';
+import {createGpuEngine, EngineError} from './engine-gpu.js';
 import {createJsEngine} from './engine-js.js';
 import {createWasmEngine} from './engine-wasm.js';
-import type {Kernel, Range, RangeResult, RunRange} from './kernel.js';
+import type {Kernel, Range, RangeResult, RunRange, RunRangeLater} from './kernel.js';
 
-export type EngineName = 'js' | 'wasm';
+export type EngineName = 'js' | 'wasm' | 'webgpu';
 export type EngineChoice = EngineName | 'auto';
 
 export interface RangeRequest {
@@ -13,13 +15,16 @@ export interface RangeRequest {
   prepare?: {kernel: Kernel; engine: EngineChoice};
   range: Range;
 }
-export type RangeResponse = RangeResult & {engine: EngineName; ms: number};
+/** `failed` is about the engine and not about one item. */
+export type RangeResponse = (RangeResult | {failed: ComputeErrorCode; message: string}) & {engine: EngineName; ms: number};
+
+interface Ready {engine: EngineName; run: RunRange | RunRangeLater}
 
 /** Plain functions, so tests can use them without a Worker. */
 export function createComputeWorker() {
-  const ready = new Map<string, {engine: EngineName; run: RunRange}>();
+  const ready = new Map<string, Ready>();
   return {
-    run({id, prepare, range}: RangeRequest): RangeResponse {
+    async run({id, prepare, range}: RangeRequest): Promise<RangeResponse> {
       let kernel = ready.get(id);
       if (!kernel) {
         if (!prepare) throw new Error('The kernel was not sent.');
@@ -27,7 +32,13 @@ export function createComputeWorker() {
         ready.set(id, kernel);
       }
       const before = performance.now();
-      const result = kernel.run(range);
+      let result;
+      try {
+        result = await kernel.run(range);
+      } catch (error) {
+        if (!(error instanceof EngineError)) throw error;
+        result = {failed: error.code, message: error.message};
+      }
       const response = {...result, engine: kernel.engine, ms: performance.now() - before};
       return 'values' in response ? transfer(response, [response.values.buffer]) : response;
     }
@@ -35,7 +46,8 @@ export function createComputeWorker() {
 }
 export type ComputeWorker = ReturnType<typeof createComputeWorker>;
 
-function start(kernel: Kernel, choice: EngineChoice): {engine: EngineName; run: RunRange} {
+function start(kernel: Kernel, choice: EngineChoice): Ready {
+  if (choice === 'webgpu') return {engine: 'webgpu', run: createGpuEngine(kernel)};
   if (choice !== 'js') {
     try {
       return {engine: 'wasm', run: createWasmEngine(kernel)};
