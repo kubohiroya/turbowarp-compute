@@ -70,6 +70,7 @@ beforeEach(() => {
     on: (event: string, listener: (value?: unknown) => void) => { listeners[event] = listener; },
     getTargetById: (id: string) => (gone.has(id) ? undefined : {id, blocks: {_blocks: functions[id]?.blocks ?? {}},
       lookupVariableById: (name: string) => (name in variables ? {value: variables[name]} : undefined)}),
+    targets: [],
     [CALL_BLOCKS_PORT]: {opcode: CALL_OPCODE},
     [FUNCTION_CALLS_PORT]: {
       ...port,

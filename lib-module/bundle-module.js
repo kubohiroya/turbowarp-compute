@@ -1572,6 +1572,47 @@ function checkWgsl(program) {
   writtenText(program);
 }
 
+// src/conversion-notes.ts
+var CONVERSION_NOTES_PORT = Symbol.for("@kubohiroya/turbowarp-compute/conversion-notes/v1");
+var STARTS = /* @__PURE__ */ new Set(["startItems", "startCount", "startInto", "promiseItems", "promiseCount", "promiseInto"]);
+function typed(block, name, blocks) {
+  const inside = blocks[block.inputs?.[name]?.block ?? ""];
+  if (!inside || inside.opcode !== "text" && !inside.shadow) return void 0;
+  return String(Object.values(inside.fields ?? {})[0]?.value ?? "");
+}
+function readUses(targets, extensionId) {
+  const starts = [];
+  const written = /* @__PURE__ */ new Set();
+  const key = ({ callee, targetId }, language = "") => JSON.stringify([callee, targetId, language]);
+  for (const { id: targetId, blocks: { _blocks: blocks } } of targets) {
+    for (const block of Object.values(blocks)) {
+      if (!block.opcode.startsWith(`${extensionId}_`)) continue;
+      const name = block.opcode.slice(extensionId.length + 1);
+      const starting = STARTS.has(name);
+      if (!starting && name !== "compare" && name !== "implement") continue;
+      const callee = typed(block, "FUNCTION", blocks);
+      if (!callee) continue;
+      if (name === "implement") {
+        const language = typed(block, "LANGUAGE", blocks);
+        if (typed(block, "SOURCE", blocks)?.trim() === "") continue;
+        for (const each of language === void 0 ? ["wat", "wgsl"] : [language]) written.add(key({ callee, targetId }, each));
+        continue;
+      }
+      const engine = starting ? typed(block, "ENGINE", blocks) : "js";
+      starts.push({ callee, targetId, language: engine === "js" ? void 0 : engine === "webgpu" ? "wgsl" : "wat" });
+    }
+  }
+  const uses = /* @__PURE__ */ new Map();
+  for (const { language, ...use } of starts) {
+    if (language === void 0 || !written.has(key(use, language))) uses.set(key(use), use);
+  }
+  return [...uses.values()];
+}
+function noteText(callee, error, locale) {
+  const { reason, japanese } = error.place;
+  return /^ja(?:-|$)/iu.test(locale) ? `\u95A2\u6570 ${callee} \u3092\u8A08\u7B97\u7528\u306B\u5909\u63DB\u3067\u304D\u307E\u305B\u3093\uFF1A${japanese ?? error.message}` : `${callee} cannot be converted for computing: ${reason ?? error.message}`;
+}
+
 // src/function-port.ts
 var FUNCTION_CALLS_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/function-calls/v1");
 var CALL_BLOCKS_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/call-blocks/v1");
@@ -1602,24 +1643,29 @@ var FORMATS = {
 var MAX_BLOCKS = 5e3;
 var MAX_DEPTH2 = 200;
 var NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/iu;
-function formatOf(rule, what) {
+function formatOf(rule, what, japanese) {
   if (rule?.format === void 0) return void 0;
   const formats = FORMATS[String(rule.type)] ?? {};
   const found = Object.hasOwn(formats, String(rule.format)) ? formats[String(rule.format)] : void 0;
   if (found) return found;
-  throw new ComputeError("NOT_CONVERTIBLE", `${what} has the format ${JSON.stringify(rule.format)}, but an integer can only be int32 or uint32, and a number float or double.`);
+  const format = JSON.stringify(rule.format);
+  throw new ComputeError("NOT_CONVERTIBLE", `${what} has the format ${format}, but an integer can only be int32 or uint32, and a number float or double.`, {
+    japanese: `${japanese}\u306E format \u306F ${format} \u3067\u3059\u304C\u3001\u4F7F\u3048\u308B\u306E\u306F integer \u306A\u3089 int32\u30FBuint32\u3001number \u306A\u3089 float\u30FBdouble \u3060\u3051\u3067\u3059`
+  });
 }
 function parametersOf(source) {
   const properties = source.parameters.properties ?? {};
   return Object.entries(properties).map(([name, rule]) => {
     const type = rule?.type;
     if (type === "boolean") return { name, type: "bool" };
-    if (type === "number" || type === "integer") return { name, type: NUMBER_TYPES[formatOf(rule, `Argument ${name} of ${source.name}`) ?? "f64"] };
-    throw new ComputeError("NOT_CONVERTIBLE", `Argument ${name} of ${source.name} must be a number or a boolean.`);
+    if (type === "number" || type === "integer") return { name, type: NUMBER_TYPES[formatOf(rule, `Argument ${name} of ${source.name}`, `${source.name} \u306E\u5F15\u6570 ${name}`) ?? "f64"] };
+    throw new ComputeError("NOT_CONVERTIBLE", `Argument ${name} of ${source.name} must be a number or a boolean.`, {
+      japanese: `${source.name} \u306E\u5F15\u6570 ${name} \u306F\u3001\u6570\u304B\u771F\u507D\u5024\u3067\u306A\u3051\u308C\u3070\u306A\u308A\u307E\u305B\u3093`
+    });
   });
 }
 function returnTypeOf(source) {
-  const returned = formatOf(source.returns, `The result of ${source.name}`);
+  const returned = formatOf(source.returns, `The result of ${source.name}`, `${source.name} \u306E\u623B\u308A\u5024`);
   return returned && NUMBER_TYPES[returned];
 }
 function wantsDouble({ parameters, returns }) {
@@ -1649,14 +1695,16 @@ var Lowering = class _Lowering {
     const key = keyOf(this.source);
     this.shared.known.set(key, "converting");
     const hat = this.blocks[this.source.blockId];
-    if (!hat) throw new ComputeError("NOT_CONVERTIBLE", `The script of ${this.source.name} is gone.`);
+    if (!hat) throw new ComputeError("NOT_CONVERTIBLE", `The script of ${this.source.name} is gone.`, { japanese: `${this.source.name} \u306E\u30B9\u30AF\u30EA\u30D7\u30C8\u304C\u3042\u308A\u307E\u305B\u3093` });
     const { statements, returns } = this.stack(hat.next, /* @__PURE__ */ new Set(), 0);
     if (!returns || this.result === void 0) {
-      this.fail(hat, "Not every way through the function ends in a return block");
+      this.fail(hat, "Not every way through the function ends in a return block", "\u300C\u8FD4\u3059\u300D\u306B\u7740\u304B\u305A\u306B\u7D42\u308F\u308B\u9053\u7B4B\u304C\u3042\u308A\u307E\u3059");
     }
     const returned = this.source.returns?.type;
     if (returned !== void 0 && (this.result === "bool" ? returned !== "boolean" : returned !== "number" && returned !== "integer")) {
-      throw new ComputeError("NOT_CONVERTIBLE", `${this.source.name} is defined to return ${JSON.stringify(returned)}, but its blocks return a ${this.result === "bool" ? "boolean" : "number"}.`);
+      throw new ComputeError("NOT_CONVERTIBLE", `${this.source.name} is defined to return ${JSON.stringify(returned)}, but its blocks return a ${this.result === "bool" ? "boolean" : "number"}.`, {
+        japanese: `${this.source.name} \u306E\u623B\u308A\u5024\u306E\u578B\u306F ${JSON.stringify(returned)} \u3067\u3059\u304C\u3001\u30D6\u30ED\u30C3\u30AF\u306F${this.result === "bool" ? "\u771F\u507D\u5024" : "\u6570"}\u3092\u8FD4\u3057\u3066\u3044\u307E\u3059`
+      });
     }
     return {
       params: this.params,
@@ -1665,8 +1713,13 @@ var Lowering = class _Lowering {
       body: statements
     };
   }
-  fail(block, reason) {
-    throw new ComputeError("NOT_CONVERTIBLE", `${reason} (block ${block.id}, ${block.opcode}).`, { blockId: block.id });
+  fail(block, reason, japanese) {
+    throw new ComputeError("NOT_CONVERTIBLE", `${reason} (block ${block.id}, ${block.opcode}).`, {
+      targetId: this.source.targetId,
+      blockId: block.id,
+      reason,
+      japanese
+    });
   }
   stack(first, before, depth) {
     const statements = [];
@@ -1680,9 +1733,9 @@ var Lowering = class _Lowering {
         const added = this.input(block, change ? "NUM" : "STRING", assigned, depth);
         const known = this.locals.get(name)?.type;
         let value = change ? asNumber(added) : added;
-        if (known && known !== "bool" && typeOf(value) !== "bool") value = this.bring(block, value, known, `The thread variable ${name}`);
+        if (known && known !== "bool" && typeOf(value) !== "bool") value = this.bring(block, value, known, [`The thread variable ${name}`, `\u30B9\u30EC\u30C3\u30C9\u5909\u6570 ${name} `]);
         const { index, type } = this.local(block, name, typeOf(value));
-        if (change) value = { op: "add", ...typed(type), left: { op: "local", index, type }, right: value };
+        if (change) value = { op: "add", ...typed2(type), left: { op: "local", index, type }, right: value };
         statements.push({ op: "set", index, value });
         assigned.add(name);
       } else if (block.opcode === "control_if" || block.opcode === "control_if_else") {
@@ -1708,16 +1761,16 @@ var Lowering = class _Lowering {
       } else if (block.opcode === this.port.returnOpcode) {
         let value = this.input(block, "VALUE", assigned, depth);
         const wanted = this.promised ?? this.result;
-        if (wanted && wanted !== "bool" && typeOf(value) !== "bool") value = this.bring(block, value, wanted, `The result of ${this.source.name}`);
+        if (wanted && wanted !== "bool" && typeOf(value) !== "bool") value = this.bring(block, value, wanted, [`The result of ${this.source.name}`, `${this.source.name} \u306E\u623B\u308A\u5024`]);
         const type = typeOf(value);
         if (this.result !== void 0 && this.result !== type) {
-          this.fail(block, "The function returns a number in one place and a boolean in another");
+          this.fail(block, "The function returns a number in one place and a boolean in another", "\u6570\u3092\u8FD4\u3059\u6240\u3068\u771F\u507D\u5024\u3092\u8FD4\u3059\u6240\u304C\u3042\u308A\u307E\u3059");
         }
         this.result = type;
         statements.push({ op: "return", value });
         return { statements, assigned, returns: true };
       } else {
-        this.fail(block, "This block cannot be converted");
+        this.fail(block, "This block cannot be converted", "\u3053\u306E\u30D6\u30ED\u30C3\u30AF\u306F\u5909\u63DB\u3067\u304D\u307E\u305B\u3093");
       }
       id = block.next;
     }
@@ -1731,13 +1784,13 @@ var Lowering = class _Lowering {
     if (argument !== void 0) {
       const index = this.params.findIndex(({ name }) => name === argument);
       const param = this.params[index];
-      if (!param) this.fail(block, `The function has no argument ${argument}`);
+      if (!param) this.fail(block, `The function has no argument ${argument}`, `\u95A2\u6570\u306B\u5F15\u6570 ${argument} \u304C\u3042\u308A\u307E\u305B\u3093`);
       return { op: "param", index, type: param.type };
     }
     if (LITERALS.has(opcode)) {
       const text2 = String(Object.values(block.fields ?? {})[0]?.value ?? "").trim();
       if (text2 === "" && opcode !== "text") return { op: "const", value: 0 };
-      if (!NUMBER.test(text2) || !Number.isFinite(Number(text2))) this.fail(block, `${JSON.stringify(text2)} is not a number`);
+      if (!NUMBER.test(text2) || !Number.isFinite(Number(text2))) this.fail(block, `${JSON.stringify(text2)} is not a number`, `${JSON.stringify(text2)} \u306F\u6570\u3067\u306F\u3042\u308A\u307E\u305B\u3093`);
       return { op: "const", value: Number(text2) };
     }
     if (opcode === "data_variable") return this.variable(block);
@@ -1745,14 +1798,14 @@ var Lowering = class _Lowering {
     if (opcode === LOCAL.get) {
       const name = this.literal(block, "VAR");
       const local = this.locals.get(name);
-      if (!local || !assigned.has(name)) this.fail(block, `The thread variable ${name} may be read before it is set`);
+      if (!local || !assigned.has(name)) this.fail(block, `The thread variable ${name} may be read before it is set`, `\u30B9\u30EC\u30C3\u30C9\u5909\u6570 ${name} \u3092\u3001\u5024\u3092\u5165\u308C\u308B\u524D\u306B\u8AAD\u3080\u3053\u3068\u304C\u3042\u308A\u307E\u3059`);
       return { op: "local", ...local };
     }
     if (Object.hasOwn(ARITHMETIC2, opcode)) {
       const op = ARITHMETIC2[opcode];
       const { type, left, right } = this.pair(block, number2("NUM1"), number2("NUM2"));
       if (op === "divide" && isInteger(type)) return { op, left: into(left, "num"), right: into(right, "num") };
-      return { op, ...typed(type), left, right };
+      return { op, ...typed2(type), left, right };
     }
     if (Object.hasOwn(COMPARISON2, opcode)) {
       const { left, right } = this.pair(block, number2("OPERAND1"), number2("OPERAND2"));
@@ -1764,7 +1817,7 @@ var Lowering = class _Lowering {
         return this.math(block, "round", number2("NUM"));
       case "operator_mathop": {
         const name = String(block.fields?.OPERATOR?.value);
-        if (!MATH_FUNCTIONS.includes(name)) this.fail(block, `Unknown operation ${name}`);
+        if (!MATH_FUNCTIONS.includes(name)) this.fail(block, `Unknown operation ${name}`, `${name} \u3068\u3044\u3046\u8A08\u7B97\u306F\u3042\u308A\u307E\u305B\u3093`);
         return this.math(block, name, number2("NUM"));
       }
       case "operator_and":
@@ -1789,17 +1842,17 @@ var Lowering = class _Lowering {
         };
       }
       default:
-        return this.fail(block, "This block cannot be converted");
+        return this.fail(block, "This block cannot be converted", "\u3053\u306E\u30D6\u30ED\u30C3\u30AF\u306F\u5909\u63DB\u3067\u304D\u307E\u305B\u3093");
     }
   }
   input(block, name, assigned, depth) {
     const id = block.inputs?.[name]?.block;
-    if (!id) this.fail(block, `${name} is empty`);
+    if (!id) this.fail(block, `${name} is empty`, `${name} \u304C\u7A7A\u3067\u3059`);
     return this.expression(id, assigned, depth + 1);
   }
   choice(block, name, choices) {
     const value = String(block.fields?.[name]?.value);
-    if (!Object.hasOwn(choices, value)) this.fail(block, `Unknown choice ${value}`);
+    if (!Object.hasOwn(choices, value)) this.fail(block, `Unknown choice ${value}`, `${value} \u3068\u3044\u3046\u9078\u629E\u80A2\u306F\u3042\u308A\u307E\u305B\u3093`);
     return value;
   }
   /** Rounding leaves an integer as it is; the other functions give fractions. */
@@ -1807,29 +1860,48 @@ var Lowering = class _Lowering {
     const type = typeOf(value);
     if (isInteger(type)) {
       if (["floor", "ceiling", "round"].includes(name) || name === "abs" && type === "u32") return value;
-      if (name !== "abs") this.fail(block, `${name} does not take ${NAMES[type]}; convert it to f32 or f64 first`);
+      if (name !== "abs") this.fail(
+        block,
+        `${name} does not take ${NAMES[type]}; convert it to f32 or f64 first`,
+        `${name} \u306F ${NAMES[type]} \u3092\u53D7\u3051\u53D6\u308C\u307E\u305B\u3093\u3002\u5148\u306B f32 \u304B f64 \u306B\u5909\u63DB\u3057\u3066\u304F\u3060\u3055\u3044`
+      );
     }
-    return { op: "math", name, ...typed(type), value };
+    return { op: "math", name, ...typed2(type), value };
   }
   /** Gives both sides one type. Only typed numbers and booleans follow the other side. */
   pair(block, left, right) {
     const types = [typeOf(left), typeOf(right)];
     if (types[0] === types[1]) return { type: types[0], left, right };
-    if (follows(left)) return { type: types[1], left: this.bring(block, left, types[1], "The other side"), right };
-    if (follows(right)) return { type: types[0], left, right: this.bring(block, right, types[0], "The other side") };
-    return this.fail(block, `${NAMES[types[0]]} and ${NAMES[types[1]]} cannot be mixed; convert one of them first`);
+    if (follows(left)) return { type: types[1], left: this.bring(block, left, types[1], OTHER_SIDE), right };
+    if (follows(right)) return { type: types[0], left, right: this.bring(block, right, types[0], OTHER_SIDE) };
+    return this.fail(
+      block,
+      `${NAMES[types[0]]} and ${NAMES[types[1]]} cannot be mixed; convert one of them first`,
+      `${JAPANESE_NAMES[types[0]]}\u3068${JAPANESE_NAMES[types[1]]}\u306F\u6DF7\u305C\u3089\u308C\u307E\u305B\u3093\u3002\u5148\u306B\u7247\u65B9\u3092\u5909\u63DB\u3057\u3066\u304F\u3060\u3055\u3044`
+    );
   }
-  bring(block, value, type, what) {
+  bring(block, value, type, whats) {
     if (typeOf(value) === type) return value;
-    if (!follows(value)) this.fail(block, `${what} is ${NAMES[type]}, but the value is ${NAMES[typeOf(value)]}; convert it first`);
+    const [what, japanese] = whats;
+    if (!follows(value)) {
+      this.fail(
+        block,
+        `${what} is ${NAMES[type]}, but the value is ${NAMES[typeOf(value)]}; convert it first`,
+        `${japanese}\u306F${JAPANESE_NAMES[type]}\u3067\u3059\u304C\u3001\u5024\u306F${JAPANESE_NAMES[typeOf(value)]}\u3067\u3059\u3002\u5148\u306B\u5909\u63DB\u3057\u3066\u304F\u3060\u3055\u3044`
+      );
+    }
     if (value.op === "const" && (isInteger(type) ? fit[type](value.value) !== value.value : !Number.isFinite(fit[type](value.value)))) {
-      this.fail(block, `${what} is ${NAMES[type]}, which cannot hold ${value.value}`);
+      this.fail(
+        block,
+        `${what} is ${NAMES[type]}, which cannot hold ${value.value}`,
+        `${japanese}\u306F${JAPANESE_NAMES[type]}\u306A\u306E\u3067\u3001${value.value} \u3092\u5165\u308C\u3089\u308C\u307E\u305B\u3093`
+      );
     }
     return into(value, type);
   }
   variable(block) {
     const { id, value } = block.fields?.VARIABLE ?? {};
-    if (typeof id !== "string") this.fail(block, "The variable is missing");
+    if (typeof id !== "string") this.fail(block, "The variable is missing", "\u5909\u6570\u304C\u3042\u308A\u307E\u305B\u3093");
     const { targetId } = this.source;
     const { outer } = this.shared;
     const found = outer.findIndex((other) => other.id === id && other.targetId === targetId);
@@ -1838,13 +1910,13 @@ var Lowering = class _Lowering {
   /** The block carries the name of the function and which input holds which argument. */
   call(block, assigned, depth) {
     const saved = block.mutation?.blockInfo?.namedFunction;
-    if (typeof saved?.name !== "string" || !Array.isArray(saved.parameters)) this.fail(block, "The function to call is missing");
+    if (typeof saved?.name !== "string" || !Array.isArray(saved.parameters)) this.fail(block, "The function to call is missing", "\u547C\u3073\u51FA\u3059\u95A2\u6570\u304C\u3042\u308A\u307E\u305B\u3093");
     const source = this.port.resolve(saved.name, this.source.targetId);
-    if (!source) this.fail(block, `There is no function ${saved.name} here`);
+    if (!source) this.fail(block, `There is no function ${saved.name} here`, `\u3053\u3053\u304B\u3089\u547C\u3079\u308B\u95A2\u6570 ${saved.name} \u304C\u3042\u308A\u307E\u305B\u3093`);
     const inputs = new Map(saved.parameters.map(({ input, name }) => [name, input]));
     const { shared } = this;
     const key = keyOf(source);
-    if (shared.known.get(key) === "converting") this.fail(block, `${source.name} calls itself`);
+    if (shared.known.get(key) === "converting") this.fail(block, `${source.name} calls itself`, `${source.name} \u304C\u81EA\u5206\u81EA\u8EAB\u3092\u547C\u3093\u3067\u3044\u307E\u3059`);
     let index = shared.known.get(key);
     if (index === void 0) {
       const body = new _Lowering(source, shared).run();
@@ -1853,14 +1925,18 @@ var Lowering = class _Lowering {
     }
     const { params, result } = shared.functions[index];
     if (inputs.size !== params.length || params.some(({ name }) => !inputs.has(name))) {
-      this.fail(block, `The arguments of ${source.name} have changed since this block was made`);
+      this.fail(
+        block,
+        `The arguments of ${source.name} have changed since this block was made`,
+        `\u3053\u306E\u30D6\u30ED\u30C3\u30AF\u3092\u4F5C\u3063\u305F\u5F8C\u306B\u3001${source.name} \u306E\u5F15\u6570\u304C\u5909\u308F\u3063\u3066\u3044\u307E\u3059`
+      );
     }
     const args = params.map(({ name, type }) => {
       const input = inputs.get(name);
       if (type === "bool") return this.condition(block, input, assigned, depth);
       const given = this.input(block, input, assigned, depth);
-      if (typeOf(given) === "bool") this.fail(block, `Argument ${name} of ${source.name} must be a number`);
-      const value = this.bring(block, given, type, `Argument ${name} of ${source.name}`);
+      if (typeOf(given) === "bool") this.fail(block, `Argument ${name} of ${source.name} must be a number`, `${source.name} \u306E\u5F15\u6570 ${name} \u306F\u6570\u3067\u306A\u3051\u308C\u3070\u306A\u308A\u307E\u305B\u3093`);
+      const value = this.bring(block, given, type, [`Argument ${name} of ${source.name}`, `${source.name} \u306E\u5F15\u6570 ${name} `]);
       if (isInteger(type)) return value;
       return { op: "checked", whole: ruleOf(source, name) === "integer", value };
     });
@@ -1871,36 +1947,41 @@ var Lowering = class _Lowering {
   condition(block, name, assigned, depth) {
     if (!block.inputs?.[name]?.block) return { op: "false" };
     const value = this.input(block, name, assigned, depth);
-    if (typeOf(value) !== "bool") this.fail(block, `${name} must be a boolean`);
+    if (typeOf(value) !== "bool") this.fail(block, `${name} must be a boolean`, `${name} \u306F\u771F\u507D\u5024\u3067\u306A\u3051\u308C\u3070\u306A\u308A\u307E\u305B\u3093`);
     return value;
   }
   literal(block, name) {
     const text2 = this.blocks[block.inputs?.[name]?.block ?? ""];
-    if (text2?.opcode !== "text") this.fail(block, `${name} must be typed text`);
+    if (text2?.opcode !== "text") this.fail(block, `${name} must be typed text`, `${name} \u306B\u306F\u3001\u30D6\u30ED\u30C3\u30AF\u3067\u306F\u306A\u304F\u6587\u5B57\u3092\u76F4\u63A5\u5165\u308C\u3066\u304F\u3060\u3055\u3044`);
     return String(text2.fields?.TEXT?.value ?? "");
   }
   local(block, name, type) {
     const known = this.locals.get(name);
-    if (known && known.type !== type) this.fail(block, `The thread variable ${name} holds both ${known.type === "bool" || type === "bool" ? "numbers and booleans" : `${NAMES[known.type]} and ${NAMES[type]}`}`);
+    if (known && known.type !== type) {
+      const [both, japanese] = known.type === "bool" || type === "bool" ? ["numbers and booleans", "\u6570\u3068\u771F\u507D\u5024"] : [`${NAMES[known.type]} and ${NAMES[type]}`, `${JAPANESE_NAMES[known.type]}\u3068${JAPANESE_NAMES[type]}`];
+      this.fail(block, `The thread variable ${name} holds both ${both}`, `\u30B9\u30EC\u30C3\u30C9\u5909\u6570 ${name} \u306B${japanese}\u306E\u4E21\u65B9\u3092\u5165\u308C\u3066\u3044\u307E\u3059`);
+    }
     const local = known ?? { index: this.locals.size, type };
     this.locals.set(name, local);
     return local;
   }
   enter(id, depth) {
     const block = this.blocks[id];
-    if (!block) throw new ComputeError("NOT_CONVERTIBLE", `Block ${id} is missing.`, { blockId: id });
-    if (++this.shared.count > MAX_BLOCKS || depth > MAX_DEPTH2) this.fail(block, "The function is too large");
+    if (!block) throw new ComputeError("NOT_CONVERTIBLE", `Block ${id} is missing.`, { japanese: "\u7D9A\u304D\u306E\u30D6\u30ED\u30C3\u30AF\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093" });
+    if (++this.shared.count > MAX_BLOCKS || depth > MAX_DEPTH2) this.fail(block, "The function is too large", "\u95A2\u6570\u304C\u5927\u304D\u3059\u304E\u307E\u3059");
     return block;
   }
 };
 var keyOf = ({ targetId, blockId }) => JSON.stringify([targetId, blockId]);
 var NAMES = { num: "a number without a type", f32: "f32", i32: "i32", u32: "u32" };
-var typed = (type) => type === "num" ? {} : { type };
+var JAPANESE_NAMES = { num: "\u578B\u3092\u6307\u5B9A\u3057\u306A\u3044\u6570", f32: " f32 ", i32: " i32 ", u32: " u32 " };
+var OTHER_SIDE = ["The other side", "\u3082\u3046\u4E00\u65B9"];
+var typed2 = (type) => type === "num" ? {} : { type };
 var follows = (value) => (value.op === "const" || value.op === "number") && value.type === void 0;
 function into(value, type) {
   if (typeOf(value) === type) return value;
-  if (value.op === "const") return { op: "const", value: fit[type](value.value), ...typed(type) };
-  if (value.op === "number") return { op: "number", value: value.value, ...typed(type) };
+  if (value.op === "const") return { op: "const", value: fit[type](value.value), ...typed2(type) };
+  if (value.op === "number") return { op: "number", value: value.value, ...typed2(type) };
   return { op: "convert", type, value };
 }
 function asNumber(value) {
@@ -2637,6 +2718,10 @@ var ComputeExtension = class {
     this.error = "";
     this.manager = manager ?? new TaskManager({ createWorker: makeWorker });
     this.runtime = scratch.vm?.runtime;
+    if (this.runtime) {
+      const notes = { notes: (targetId, locale) => this.conversionNotes(targetId, locale) };
+      this.runtime[CONVERSION_NOTES_PORT] = notes;
+    }
     this.runtime?.on("PROJECT_STOP_ALL", () => this.manager.cancelAll("The project was stopped."));
     this.runtime?.on("RUNTIME_DISPOSED", () => {
       this.manager.release("The project was closed.");
@@ -2935,6 +3020,25 @@ var ComputeExtension = class {
     port.call(callee, args, targetId).catch((error) => {
       this.error = `The function to call afterwards failed: ${error instanceof Error ? error.message : String(error)}`;
     });
+  }
+  conversionNotes(targetId, locale) {
+    const notes = /* @__PURE__ */ new Map();
+    if (!this.runtime || !this.port()) return [];
+    const originals = this.runtime.targets.filter(({ isOriginal }) => isOriginal !== false);
+    for (const { callee, targetId: from } of readUses(originals, extensionConfig.id)) {
+      let source;
+      try {
+        source = this.port()?.resolve(callee, from);
+        if (source) this.convert(callee, from);
+      } catch (error) {
+        if (!source || !(error instanceof ComputeError)) continue;
+        const place = error.place.blockId && error.place.targetId ? error.place : source;
+        if (place.targetId === targetId && !notes.has(place.blockId)) {
+          notes.set(place.blockId, { blockId: place.blockId, message: noteText(callee, error, locale) });
+        }
+      }
+    }
+    return [...notes.values()];
   }
   sourceOf(name, targetId) {
     const port = this.port();

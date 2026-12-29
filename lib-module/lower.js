@@ -25,15 +25,17 @@ const MAX_DEPTH = 200;
 // Text such as `0x10` or ` 5 ` is also a number to Scratch, but is more likely a mistake.
 const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/iu;
 /** The declared type of a number, if there is one. */
-function formatOf(rule, what) {
+function formatOf(rule, what, japanese) {
     if (rule?.format === undefined)
         return undefined;
     const formats = FORMATS[String(rule.type)] ?? {};
     const found = Object.hasOwn(formats, String(rule.format)) ? formats[String(rule.format)] : undefined;
     if (found)
         return found;
-    throw new ComputeError('NOT_CONVERTIBLE', `${what} has the format ${JSON.stringify(rule.format)}, `
-        + 'but an integer can only be int32 or uint32, and a number float or double.');
+    const format = JSON.stringify(rule.format);
+    throw new ComputeError('NOT_CONVERTIBLE', `${what} has the format ${format}, but an integer can only be int32 or uint32, and a number float or double.`, {
+        japanese: `${japanese}の format は ${format} ですが、使えるのは integer なら int32・uint32、number なら float・double だけです`
+    });
 }
 /** The arguments of a function in the order of its definition, as this extension can pass them. */
 export function parametersOf(source) {
@@ -43,13 +45,15 @@ export function parametersOf(source) {
         if (type === 'boolean')
             return { name, type: 'bool' };
         if (type === 'number' || type === 'integer')
-            return { name, type: NUMBER_TYPES[formatOf(rule, `Argument ${name} of ${source.name}`) ?? 'f64'] };
-        throw new ComputeError('NOT_CONVERTIBLE', `Argument ${name} of ${source.name} must be a number or a boolean.`);
+            return { name, type: NUMBER_TYPES[formatOf(rule, `Argument ${name} of ${source.name}`, `${source.name} の引数 ${name}`) ?? 'f64'] };
+        throw new ComputeError('NOT_CONVERTIBLE', `Argument ${name} of ${source.name} must be a number or a boolean.`, {
+            japanese: `${source.name} の引数 ${name} は、数か真偽値でなければなりません`
+        });
     });
 }
 /** The type of the number that a definition promises, if it names one. */
 export function returnTypeOf(source) {
-    const returned = formatOf(source.returns, `The result of ${source.name}`);
+    const returned = formatOf(source.returns, `The result of ${source.name}`, `${source.name} の戻り値`);
     return returned && NUMBER_TYPES[returned];
 }
 /** Whether the definition asks for 64 bits somewhere. */
@@ -84,15 +88,17 @@ class Lowering {
         this.shared.known.set(key, 'converting');
         const hat = this.blocks[this.source.blockId];
         if (!hat)
-            throw new ComputeError('NOT_CONVERTIBLE', `The script of ${this.source.name} is gone.`);
+            throw new ComputeError('NOT_CONVERTIBLE', `The script of ${this.source.name} is gone.`, { japanese: `${this.source.name} のスクリプトがありません` });
         const { statements, returns } = this.stack(hat.next, new Set(), 0);
         if (!returns || this.result === undefined) {
-            this.fail(hat, 'Not every way through the function ends in a return block');
+            this.fail(hat, 'Not every way through the function ends in a return block', '「返す」に着かずに終わる道筋があります');
         }
         const returned = this.source.returns?.type;
         if (returned !== undefined && (this.result === 'bool' ? returned !== 'boolean' : returned !== 'number' && returned !== 'integer')) {
             throw new ComputeError('NOT_CONVERTIBLE', `${this.source.name} is defined to return ${JSON.stringify(returned)}, `
-                + `but its blocks return a ${this.result === 'bool' ? 'boolean' : 'number'}.`);
+                + `but its blocks return a ${this.result === 'bool' ? 'boolean' : 'number'}.`, {
+                japanese: `${this.source.name} の戻り値の型は ${JSON.stringify(returned)} ですが、ブロックは${this.result === 'bool' ? '真偽値' : '数'}を返しています`
+            });
         }
         return {
             params: this.params,
@@ -101,8 +107,10 @@ class Lowering {
             body: statements
         };
     }
-    fail(block, reason) {
-        throw new ComputeError('NOT_CONVERTIBLE', `${reason} (block ${block.id}, ${block.opcode}).`, { blockId: block.id });
+    fail(block, reason, japanese) {
+        throw new ComputeError('NOT_CONVERTIBLE', `${reason} (block ${block.id}, ${block.opcode}).`, {
+            targetId: this.source.targetId, blockId: block.id, reason, japanese
+        });
     }
     stack(first, before, depth) {
         const statements = [];
@@ -117,7 +125,7 @@ class Lowering {
                 const known = this.locals.get(name)?.type;
                 let value = change ? asNumber(added) : added;
                 if (known && known !== 'bool' && typeOf(value) !== 'bool')
-                    value = this.bring(block, value, known, `The thread variable ${name}`);
+                    value = this.bring(block, value, known, [`The thread variable ${name}`, `スレッド変数 ${name} `]);
                 const { index, type } = this.local(block, name, typeOf(value));
                 // A variable that was never set counts as 0 here, and that is what a local starts with.
                 if (change)
@@ -152,17 +160,17 @@ class Lowering {
                 let value = this.input(block, 'VALUE', assigned, depth);
                 const wanted = this.promised ?? this.result;
                 if (wanted && wanted !== 'bool' && typeOf(value) !== 'bool')
-                    value = this.bring(block, value, wanted, `The result of ${this.source.name}`);
+                    value = this.bring(block, value, wanted, [`The result of ${this.source.name}`, `${this.source.name} の戻り値`]);
                 const type = typeOf(value);
                 if (this.result !== undefined && this.result !== type) {
-                    this.fail(block, 'The function returns a number in one place and a boolean in another');
+                    this.fail(block, 'The function returns a number in one place and a boolean in another', '数を返す所と真偽値を返す所があります');
                 }
                 this.result = type;
                 statements.push({ op: 'return', value });
                 return { statements, assigned, returns: true };
             }
             else {
-                this.fail(block, 'This block cannot be converted');
+                this.fail(block, 'This block cannot be converted', 'このブロックは変換できません');
             }
             id = block.next;
         }
@@ -177,7 +185,7 @@ class Lowering {
             const index = this.params.findIndex(({ name }) => name === argument);
             const param = this.params[index];
             if (!param)
-                this.fail(block, `The function has no argument ${argument}`);
+                this.fail(block, `The function has no argument ${argument}`, `関数に引数 ${argument} がありません`);
             return { op: 'param', index, type: param.type };
         }
         if (LITERALS.has(opcode)) {
@@ -185,7 +193,7 @@ class Lowering {
             if (text === '' && opcode !== 'text')
                 return { op: 'const', value: 0 };
             if (!NUMBER.test(text) || !Number.isFinite(Number(text)))
-                this.fail(block, `${JSON.stringify(text)} is not a number`);
+                this.fail(block, `${JSON.stringify(text)} is not a number`, `${JSON.stringify(text)} は数ではありません`);
             return { op: 'const', value: Number(text) };
         }
         if (opcode === 'data_variable')
@@ -196,7 +204,7 @@ class Lowering {
             const name = this.literal(block, 'VAR');
             const local = this.locals.get(name);
             if (!local || !assigned.has(name))
-                this.fail(block, `The thread variable ${name} may be read before it is set`);
+                this.fail(block, `The thread variable ${name} may be read before it is set`, `スレッド変数 ${name} を、値を入れる前に読むことがあります`);
             return { op: 'local', ...local };
         }
         if (Object.hasOwn(ARITHMETIC, opcode)) {
@@ -217,7 +225,7 @@ class Lowering {
             case 'operator_mathop': {
                 const name = String(block.fields?.OPERATOR?.value);
                 if (!MATH_FUNCTIONS.includes(name))
-                    this.fail(block, `Unknown operation ${name}`);
+                    this.fail(block, `Unknown operation ${name}`, `${name} という計算はありません`);
                 return this.math(block, name, number('NUM'));
             }
             case 'operator_and': return { op: 'and', left: bool('OPERAND1'), right: bool('OPERAND2') };
@@ -236,19 +244,19 @@ class Lowering {
                     left: into(number('A'), type), right: into(number('B'), type)
                 };
             }
-            default: return this.fail(block, 'This block cannot be converted');
+            default: return this.fail(block, 'This block cannot be converted', 'このブロックは変換できません');
         }
     }
     input(block, name, assigned, depth) {
         const id = block.inputs?.[name]?.block;
         if (!id)
-            this.fail(block, `${name} is empty`);
+            this.fail(block, `${name} is empty`, `${name} が空です`);
         return this.expression(id, assigned, depth + 1);
     }
     choice(block, name, choices) {
         const value = String(block.fields?.[name]?.value);
         if (!Object.hasOwn(choices, value))
-            this.fail(block, `Unknown choice ${value}`);
+            this.fail(block, `Unknown choice ${value}`, `${value} という選択肢はありません`);
         return value;
     }
     /** Rounding leaves an integer as it is; the other functions give fractions. */
@@ -258,7 +266,7 @@ class Lowering {
             if (['floor', 'ceiling', 'round'].includes(name) || (name === 'abs' && type === 'u32'))
                 return value;
             if (name !== 'abs')
-                this.fail(block, `${name} does not take ${NAMES[type]}; convert it to f32 or f64 first`);
+                this.fail(block, `${name} does not take ${NAMES[type]}; convert it to f32 or f64 first`, `${name} は ${NAMES[type]} を受け取れません。先に f32 か f64 に変換してください`);
         }
         return { op: 'math', name, ...typed(type), value };
     }
@@ -268,25 +276,27 @@ class Lowering {
         if (types[0] === types[1])
             return { type: types[0], left, right };
         if (follows(left))
-            return { type: types[1], left: this.bring(block, left, types[1], 'The other side'), right };
+            return { type: types[1], left: this.bring(block, left, types[1], OTHER_SIDE), right };
         if (follows(right))
-            return { type: types[0], left, right: this.bring(block, right, types[0], 'The other side') };
-        return this.fail(block, `${NAMES[types[0]]} and ${NAMES[types[1]]} cannot be mixed; convert one of them first`);
+            return { type: types[0], left, right: this.bring(block, right, types[0], OTHER_SIDE) };
+        return this.fail(block, `${NAMES[types[0]]} and ${NAMES[types[1]]} cannot be mixed; convert one of them first`, `${JAPANESE_NAMES[types[0]]}と${JAPANESE_NAMES[types[1]]}は混ぜられません。先に片方を変換してください`);
     }
-    bring(block, value, type, what) {
+    bring(block, value, type, whats) {
         if (typeOf(value) === type)
             return value;
-        if (!follows(value))
-            this.fail(block, `${what} is ${NAMES[type]}, but the value is ${NAMES[typeOf(value)]}; convert it first`);
+        const [what, japanese] = whats;
+        if (!follows(value)) {
+            this.fail(block, `${what} is ${NAMES[type]}, but the value is ${NAMES[typeOf(value)]}; convert it first`, `${japanese}は${JAPANESE_NAMES[type]}ですが、値は${JAPANESE_NAMES[typeOf(value)]}です。先に変換してください`);
+        }
         if (value.op === 'const' && (isInteger(type) ? fit[type](value.value) !== value.value : !Number.isFinite(fit[type](value.value)))) {
-            this.fail(block, `${what} is ${NAMES[type]}, which cannot hold ${value.value}`);
+            this.fail(block, `${what} is ${NAMES[type]}, which cannot hold ${value.value}`, `${japanese}は${JAPANESE_NAMES[type]}なので、${value.value} を入れられません`);
         }
         return into(value, type);
     }
     variable(block) {
         const { id, value } = block.fields?.VARIABLE ?? {};
         if (typeof id !== 'string')
-            this.fail(block, 'The variable is missing');
+            this.fail(block, 'The variable is missing', '変数がありません');
         const { targetId } = this.source;
         const { outer } = this.shared;
         const found = outer.findIndex((other) => other.id === id && other.targetId === targetId);
@@ -297,15 +307,15 @@ class Lowering {
         const saved = block.mutation
             ?.blockInfo?.namedFunction;
         if (typeof saved?.name !== 'string' || !Array.isArray(saved.parameters))
-            this.fail(block, 'The function to call is missing');
+            this.fail(block, 'The function to call is missing', '呼び出す関数がありません');
         const source = this.port.resolve(saved.name, this.source.targetId);
         if (!source)
-            this.fail(block, `There is no function ${saved.name} here`);
+            this.fail(block, `There is no function ${saved.name} here`, `ここから呼べる関数 ${saved.name} がありません`);
         const inputs = new Map(saved.parameters.map(({ input, name }) => [name, input]));
         const { shared } = this;
         const key = keyOf(source);
         if (shared.known.get(key) === 'converting')
-            this.fail(block, `${source.name} calls itself`);
+            this.fail(block, `${source.name} calls itself`, `${source.name} が自分自身を呼んでいます`);
         let index = shared.known.get(key);
         if (index === undefined) {
             const body = new Lowering(source, shared).run();
@@ -314,7 +324,7 @@ class Lowering {
         }
         const { params, result } = shared.functions[index];
         if (inputs.size !== params.length || params.some(({ name }) => !inputs.has(name))) {
-            this.fail(block, `The arguments of ${source.name} have changed since this block was made`);
+            this.fail(block, `The arguments of ${source.name} have changed since this block was made`, `このブロックを作った後に、${source.name} の引数が変わっています`);
         }
         const args = params.map(({ name, type }) => {
             const input = inputs.get(name);
@@ -322,8 +332,8 @@ class Lowering {
                 return this.condition(block, input, assigned, depth);
             const given = this.input(block, input, assigned, depth);
             if (typeOf(given) === 'bool')
-                this.fail(block, `Argument ${name} of ${source.name} must be a number`);
-            const value = this.bring(block, given, type, `Argument ${name} of ${source.name}`);
+                this.fail(block, `Argument ${name} of ${source.name} must be a number`, `${source.name} の引数 ${name} は数でなければなりません`);
+            const value = this.bring(block, given, type, [`Argument ${name} of ${source.name}`, `${source.name} の引数 ${name} `]);
             if (isInteger(type))
                 return value;
             return { op: 'checked', whole: ruleOf(source, name) === 'integer', value };
@@ -337,19 +347,22 @@ class Lowering {
             return { op: 'false' };
         const value = this.input(block, name, assigned, depth);
         if (typeOf(value) !== 'bool')
-            this.fail(block, `${name} must be a boolean`);
+            this.fail(block, `${name} must be a boolean`, `${name} は真偽値でなければなりません`);
         return value;
     }
     literal(block, name) {
         const text = this.blocks[block.inputs?.[name]?.block ?? ''];
         if (text?.opcode !== 'text')
-            this.fail(block, `${name} must be typed text`);
+            this.fail(block, `${name} must be typed text`, `${name} には、ブロックではなく文字を直接入れてください`);
         return String(text.fields?.TEXT?.value ?? '');
     }
     local(block, name, type) {
         const known = this.locals.get(name);
-        if (known && known.type !== type)
-            this.fail(block, `The thread variable ${name} holds both ${known.type === 'bool' || type === 'bool' ? 'numbers and booleans' : `${NAMES[known.type]} and ${NAMES[type]}`}`);
+        if (known && known.type !== type) {
+            const [both, japanese] = known.type === 'bool' || type === 'bool' ? ['numbers and booleans', '数と真偽値']
+                : [`${NAMES[known.type]} and ${NAMES[type]}`, `${JAPANESE_NAMES[known.type]}と${JAPANESE_NAMES[type]}`];
+            this.fail(block, `The thread variable ${name} holds both ${both}`, `スレッド変数 ${name} に${japanese}の両方を入れています`);
+        }
         const local = known ?? { index: this.locals.size, type };
         this.locals.set(name, local);
         return local;
@@ -357,14 +370,16 @@ class Lowering {
     enter(id, depth) {
         const block = this.blocks[id];
         if (!block)
-            throw new ComputeError('NOT_CONVERTIBLE', `Block ${id} is missing.`, { blockId: id });
+            throw new ComputeError('NOT_CONVERTIBLE', `Block ${id} is missing.`, { japanese: '続きのブロックが見つかりません' });
         if (++this.shared.count > MAX_BLOCKS || depth > MAX_DEPTH)
-            this.fail(block, 'The function is too large');
+            this.fail(block, 'The function is too large', '関数が大きすぎます');
         return block;
     }
 }
 const keyOf = ({ targetId, blockId }) => JSON.stringify([targetId, blockId]);
 const NAMES = { num: 'a number without a type', f32: 'f32', i32: 'i32', u32: 'u32' };
+const JAPANESE_NAMES = { num: '型を指定しない数', f32: ' f32 ', i32: ' i32 ', u32: ' u32 ' };
+const OTHER_SIDE = ['The other side', 'もう一方'];
 const typed = (type) => (type === 'num' ? {} : { type });
 /** Numbers typed into a block, and booleans, have no type of their own. */
 const follows = (value) => (value.op === 'const' || value.op === 'number') && value.type === undefined;
