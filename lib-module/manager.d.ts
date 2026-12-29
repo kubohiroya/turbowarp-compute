@@ -78,7 +78,7 @@ export declare class TaskManager {
     release(reason?: string): void;
     private kernelId;
     private slotsOf;
-    /** Gives waiting ranges to free Workers, one task after the other. */
+    /** Gives waiting ranges to free Workers. */
     private pump;
     private start;
     private run;

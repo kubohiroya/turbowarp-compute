@@ -8,6 +8,8 @@
 
 [マンデルブロのサンプルをTurboWarp Plus Editorで開く](https://kubohiroya.github.io/turbowarp-plus-editor/editor.html?lang=ja&project_url=https%3A%2F%2Fkubohiroya.github.io%2Fturbowarp-compute%2Fsamples%2Fmandelbrot.sb3) · [SB3をダウンロード](https://kubohiroya.github.io/turbowarp-compute/samples/mandelbrot.sb3)
 
+[JavaScript・WebAssembly・WebGPUを並べて比べる](https://kubohiroya.github.io/turbowarp-plus-editor/editor.html?lang=ja&project_url=https%3A%2F%2Fkubohiroya.github.io%2Fturbowarp-compute%2Fsamples%2Fmandelbrot-compare.sb3) · [SB3をダウンロード](https://kubohiroya.github.io/turbowarp-compute/samples/mandelbrot-compare.sb3)：幅・高さ・上限を決めて緑の旗を押すと、3つを同時に始めます。1キーを押すと1つずつ計算し、それぞれ単独の時間が分かります。
+
 ## できること
 
 1. [TurboWarp-Named-Functions](https://github.com/kubohiroya/turbowarp-named-functions)で、数値か真偽値を受け取って1つ返す関数を定義します。

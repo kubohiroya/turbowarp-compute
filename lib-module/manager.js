@@ -73,11 +73,18 @@ export class TaskManager {
     slotsOf(lane) {
         return [...this.slots].filter((slot) => slot.lane === lane);
     }
-    /** Gives waiting ranges to free Workers, one task after the other. */
+    /** Gives waiting ranges to free Workers. */
     pump() {
         for (;;) {
-            const task = [...this.tasks.values()].find(({ waiting, lane }) => waiting.length > 0
-                && (this.slotsOf(lane).length < this.size[lane] || this.slotsOf(lane).some((slot) => !slot.task)));
+            // The task that holds the fewest Workers comes first, so a slow one does not hold up a quick one.
+            let task, fewest = Infinity;
+            for (const candidate of this.tasks.values()) {
+                const slots = this.slotsOf(candidate.lane);
+                const held = slots.filter((slot) => slot.task === candidate).length;
+                const free = slots.length < this.size[candidate.lane] || slots.some((slot) => !slot.task);
+                if (candidate.waiting.length > 0 && free && held < fewest)
+                    [task, fewest] = [candidate, held];
+            }
             if (!task)
                 return;
             let slot = this.slotsOf(task.lane).find((candidate) => !candidate.task);
@@ -90,7 +97,7 @@ export class TaskManager {
                     continue;
                 }
             }
-            // The next free Worker looks at another task first, so a long one does not hold up the rest.
+            // Among tasks that hold as many, the next free Worker looks at another one first.
             this.tasks.delete(task.id);
             this.tasks.set(task.id, task);
             void this.run(slot, task, task.waiting.shift());

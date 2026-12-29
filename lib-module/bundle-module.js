@@ -1028,10 +1028,16 @@ var TaskManager = class {
   slotsOf(lane) {
     return [...this.slots].filter((slot) => slot.lane === lane);
   }
-  /** Gives waiting ranges to free Workers, one task after the other. */
+  /** Gives waiting ranges to free Workers. */
   pump() {
     for (; ; ) {
-      const task = [...this.tasks.values()].find(({ waiting, lane }) => waiting.length > 0 && (this.slotsOf(lane).length < this.size[lane] || this.slotsOf(lane).some((slot2) => !slot2.task)));
+      let task, fewest = Infinity;
+      for (const candidate of this.tasks.values()) {
+        const slots = this.slotsOf(candidate.lane);
+        const held = slots.filter((slot2) => slot2.task === candidate).length;
+        const free = slots.length < this.size[candidate.lane] || slots.some((slot2) => !slot2.task);
+        if (candidate.waiting.length > 0 && free && held < fewest) [task, fewest] = [candidate, held];
+      }
       if (!task) return;
       let slot = this.slotsOf(task.lane).find((candidate) => !candidate.task);
       if (!slot) {

@@ -8,6 +8,8 @@ Run a function made of blocks on thousands of numbers at once. The blocks are co
 
 [Open the Mandelbrot sample in TurboWarp Plus Editor](https://kubohiroya.github.io/turbowarp-plus-editor/editor.html?lang=en&project_url=https%3A%2F%2Fkubohiroya.github.io%2Fturbowarp-compute%2Fsamples%2Fmandelbrot.sb3) · [Download the SB3](https://kubohiroya.github.io/turbowarp-compute/samples/mandelbrot.sb3)
 
+[Compare JavaScript, WebAssembly and WebGPU side by side](https://kubohiroya.github.io/turbowarp-plus-editor/editor.html?lang=en&project_url=https%3A%2F%2Fkubohiroya.github.io%2Fturbowarp-compute%2Fsamples%2Fmandelbrot-compare.sb3) · [Download the SB3](https://kubohiroya.github.io/turbowarp-compute/samples/mandelbrot-compare.sb3): choose width, height and limit, and the green flag starts all three at once. Press 1 to run them one after another, which gives the times of each engine alone.
+
 ## What it does
 
 1. Define a function with [TurboWarp-Named-Functions](https://github.com/kubohiroya/turbowarp-named-functions) that takes numbers or booleans and returns one.

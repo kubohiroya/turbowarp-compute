@@ -174,6 +174,17 @@ describe('the task manager', () => {
     expect(await settled).toMatchObject({state: 'failed', error: {code: 'UNAVAILABLE', message: 'WebAssembly cannot be used here'}});
   });
 
+  it('shares the Workers evenly between a slow task and a quick one', async () => {
+    const to = manager({automatic: false});
+    submit(to, items(...Array<number>(8).fill(1)));
+    const quick = submit(to, {...items(...Array<number>(8).fill(2)), kernel: kernel(6)});
+    await asked(0); await asked(1);
+    // The slow task took both. One Worker comes free, and from then on works for the quick task alone.
+    for (let index = 0; index <= 8; index++) { await asked(1, index + 1); FakeWorker.all[1]!.asked[index]!.answer(); }
+    expect(await quick.settled).toMatchObject({state: 'done', values: new Float64Array(8).fill(3)});
+    expect(FakeWorker.all[0]!.asked).toHaveLength(1);
+  });
+
   it('gives the GPU one Worker of its own and short ranges', async () => {
     const to = manager({automatic: false, workers: 1});
     const gpu = submit(to, {...items(1), input: {count: 40_000}, engine: 'webgpu'});
