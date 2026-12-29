@@ -71,7 +71,7 @@ Choose `WebGPU` for long work on many items; for little work, starting the GPU t
 
 - Numbers without a type have 32 bits, about 7 digits. Items, arguments, variables and constants that are whole numbers above 16,777,216, or too large, are refused at the start.
 - Where Scratch goes on with infinity or 0, such as after dividing by 0 or `sqrt` of -1, the task fails and names the item.
-- Loops have no limit, as is usual on a GPU. A loop that never ends cannot be stopped: the stop button and the 30 seconds end the task, but the GPU may stay busy and slow down the screen. Quit the browser then.
+- Loops have no limit, as is usual on a GPU. A loop that never ends cannot be stopped: the stop button and the time limit end the task, but the GPU may stay busy and slow down the screen. Quit the browser then.
 - It needs a browser with WebGPU and a page from HTTPS. Otherwise the task fails with `UNAVAILABLE`.
 
 ### Number buffers
@@ -117,7 +117,7 @@ fn kernel(x: f32, by: f32) -> f32 { return x * by; }
 
 - The extension runs unsandboxed, because it reads the blocks of the function.
 - TurboWarp-Named-Functions 0.22.0 or newer must be in the project.
-- An array can have up to 100,000 items, a buffer 1,048,576; 16 tasks can wait, and a task may take 30 seconds.
+- An array can have up to 100,000 items, a buffer 1,048,576; 16 tasks can wait, and a task may take 30 seconds unless `set time limit of tasks` says otherwise.
 - Only the `type` and `format` of an argument are checked, not other rules of its schema.
 - How it works: [design, in Japanese](docs/design.ja.md).
 
@@ -212,6 +212,16 @@ Stops a task. Its function in `then call` is not called; an `await` for it repor
 | Type | Command |
 | Opcode | `cancelTask` |
 | `TASK` | String, default: `` |
+
+### `set time limit of tasks to [SECONDS] seconds`
+
+Tasks that start afterwards, in any sprite, fail with `TIMEOUT` when they take longer, counted from when they begin to run. 0 is no limit. It is 30 seconds when a project is opened.
+
+| Property | Value |
+|---|---|
+| Type | Command |
+| Opcode | `setTimeLimit` |
+| `SECONDS` | Number, default: `30` |
 
 ### `start computing [FUNCTION] for [ITEMS] arguments [ARGS] on [ENGINE] into buffer [BUFFER] then call [THEN]`
 

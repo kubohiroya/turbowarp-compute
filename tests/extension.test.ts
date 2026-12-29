@@ -240,6 +240,17 @@ describe('starting a task', () => {
     expect(extension.bufferLength({BUFFER: 'later'})).toBe(0);
   });
 
+  it('starts tasks with the time limit that was set', () => {
+    const limit = (SECONDS: unknown) => { extension.setTimeLimit({SECONDS}); start('scale', '[1]', '{"by":2}'); return submitted.at(-1)!.request.timeoutMs; };
+    start('scale', '[1]', '{"by":2}');
+    expect([submitted[0]!.request.timeoutMs, limit(2.5), limit(0)]).toEqual([30000, 2500, 0]);
+    extension.setTimeLimit({SECONDS: -1});
+    expect(extension.lastError()).toBe('INVALID_INPUT: The time limit must be 0 or more seconds.');
+    listeners.RUNTIME_DISPOSED!();
+    start('scale', '[1]', '{"by":2}');
+    expect(submitted.at(-1)!.request.timeoutMs).toBe(30000);
+  });
+
   it('fills buffers by hand, with numbers that fit', () => {
     const fill = (NUMBERS: unknown, TYPE: string) => { extension.setBuffer({BUFFER: 'b', NUMBERS, TYPE}); return extension.lastError(); };
     expect([fill('[1,-2]', 'i32'), extension.bufferItem({BUFFER: 'b', INDEX: 1})]).toEqual(['', -2]);

@@ -11,6 +11,8 @@ export interface RangeRequest {
         engine: EngineChoice;
     };
     range: Range;
+    /** Time that is left for the task. Only WebGPU looks at it: the other engines keep the Worker too busy to. */
+    limitMs?: number;
 }
 /** `failed` is about the engine and not about one item. */
 export type RangeResponse = (RangeResult | {
@@ -22,7 +24,7 @@ export type RangeResponse = (RangeResult | {
 };
 /** Plain functions, so tests can use them without a Worker. */
 export declare function createComputeWorker(): {
-    run({ id, prepare, range }: RangeRequest): Promise<RangeResponse>;
+    run({ id, prepare, range, limitMs }: RangeRequest): Promise<RangeResponse>;
 };
 export type ComputeWorker = ReturnType<typeof createComputeWorker>;
 export declare const exposeComputeWorker: () => void;

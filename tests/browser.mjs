@@ -241,6 +241,29 @@ try {
     return {made, outcomes: outcomes.map(({state, code}) => code ?? state), left: globalThis.manager.liveWorkers};
   });
   assert.deepEqual(lost, {made: 1, outcomes: ['DEVICE_LOST', 'done', 'done'], left: 0});
+  // A GPU that never answers: the Worker gives the device up in time and goes on with another one.
+  const silent = await (await open()).evaluate(async () => {
+    const {TaskManager, makeWorker} = globalThis.lab;
+    const create = globalThis.URL.createObjectURL;
+    globalThis.URL.createObjectURL = (blob) => create.call(globalThis.URL, new globalThis.Blob([`
+      let silent = true;
+      const map = GPUBuffer.prototype.mapAsync, destroy = GPUDevice.prototype.destroy;
+      GPUBuffer.prototype.mapAsync = function (...args) { if (!silent) return map.apply(this, args); silent = false; return new Promise(() => {}); };
+      GPUDevice.prototype.destroy = function () { postMessage('destroyed'); destroy.call(this); };
+    `, blob], {type: 'text/javascript'}));
+    let made = 0, destroyed = 0;
+    globalThis.manager = new TaskManager({createWorker: () => {
+      made++;
+      const worker = makeWorker();
+      worker.addEventListener('message', ({data}) => { if (data === 'destroyed') destroyed++; });
+      return worker;
+    }});
+    const late = globalThis.start('escape', 9, 'webgpu', {timeoutMs: 1500}), waiting = globalThis.start('escape', 9, 'webgpu');
+    const outcomes = [await late.settled, await waiting.settled, await globalThis.start('escape', 9, 'webgpu').settled];
+    globalThis.manager.release();
+    return {made, destroyed, outcomes: outcomes.map(({state, code}) => code ?? state)};
+  });
+  assert.deepEqual(silent, {made: 1, destroyed: 1, outcomes: ['TIMEOUT', 'done', 'done']});
   console.log(`WebGPU (${real ? 'the GPU of this computer' : 'software'}): ${differing} of 43200 items differ from 64 bits; largest errors`,
     Object.fromEntries(Object.entries(worst).map(([name, error]) => [name, error.toExponential(1)])));
   console.log(`Chromium ${browser.version()}: engines agree on 43200 items; cancel, timeout and page policies behave.`);

@@ -22,6 +22,7 @@ export declare class ComputeExtension implements TurboWarpExtension {
     private readonly buffers;
     /** By the hat of the function and the language. */
     private readonly implementations;
+    private timeoutMs;
     private taskCount;
     private error;
     constructor(scratch: ScratchApi, manager?: TaskManager);
@@ -60,6 +61,10 @@ export declare class ComputeExtension implements TurboWarpExtension {
     compare(args: StartArgs & Items & {
         TOLERANCE: unknown;
     }, util: BlockUtility): Promise<string>;
+    /** For the tasks that start from now on. */
+    setTimeLimit({ SECONDS }: {
+        SECONDS: unknown;
+    }): void;
     setBuffer({ BUFFER, NUMBERS, TYPE }: Into & {
         NUMBERS: unknown;
         TYPE: unknown;

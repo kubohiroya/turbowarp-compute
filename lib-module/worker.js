@@ -7,7 +7,7 @@ import { isHandwritten } from './ir.js';
 export function createComputeWorker() {
     const ready = new Map();
     return {
-        async run({ id, prepare, range }) {
+        async run({ id, prepare, range, limitMs }) {
             let kernel = ready.get(id);
             if (!kernel) {
                 if (!prepare)
@@ -18,7 +18,7 @@ export function createComputeWorker() {
             const before = performance.now();
             let result;
             try {
-                result = await kernel.run(range);
+                result = await kernel.run(range, limitMs);
             }
             catch (error) {
                 if (!(error instanceof EngineError))

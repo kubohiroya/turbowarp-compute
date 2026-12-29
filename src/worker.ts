@@ -15,6 +15,8 @@ export interface RangeRequest {
   /** Sent with the first range of a kernel; the Worker keeps it for the next ones. */
   prepare?: {kernel: AnyKernel; engine: EngineChoice};
   range: Range;
+  /** Time that is left for the task. Only WebGPU looks at it: the other engines keep the Worker too busy to. */
+  limitMs?: number;
 }
 /** `failed` is about the engine and not about one item. */
 export type RangeResponse = (RangeResult | {failed: ComputeErrorCode; message: string}) & {engine: EngineName; ms: number};
@@ -25,7 +27,7 @@ interface Ready {engine: EngineName; run: RunRange | RunRangeLater}
 export function createComputeWorker() {
   const ready = new Map<string, Ready>();
   return {
-    async run({id, prepare, range}: RangeRequest): Promise<RangeResponse> {
+    async run({id, prepare, range, limitMs}: RangeRequest): Promise<RangeResponse> {
       let kernel = ready.get(id);
       if (!kernel) {
         if (!prepare) throw new Error('The kernel was not sent.');
@@ -35,7 +37,7 @@ export function createComputeWorker() {
       const before = performance.now();
       let result;
       try {
-        result = await kernel.run(range);
+        result = await kernel.run(range, limitMs);
       } catch (error) {
         if (!(error instanceof EngineError)) throw error;
         result = {failed: error.code, message: error.message};

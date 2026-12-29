@@ -13,13 +13,19 @@ let current;
 /** One device for the whole Worker, asked for again after it was lost. */
 function acquireDevice() {
     current ?? (current = requestDevice().then((device) => {
-        void device.lost.then(() => { current = undefined; });
+        void device.lost.then(() => forget(asked));
         return device;
     }, (error) => {
-        current = undefined;
+        forget(asked);
         throw error;
     }));
+    const asked = current;
     return current;
+}
+/** Another device may have been asked for since. */
+function forget(asked) {
+    if (current === asked)
+        current = undefined;
 }
 async function requestDevice() {
     // Also missing on a page that did not come over HTTPS.
@@ -38,7 +44,7 @@ async function requestDevice() {
 export function createGpuEngine(kernel) {
     const code = compileWgsl(kernel);
     let prepared;
-    return async (range) => {
+    const attempt = async (range) => {
         if (range.count === 0)
             return { values: new Float64Array(0) };
         const device = await acquireDevice();
@@ -54,6 +60,7 @@ export function createGpuEngine(kernel) {
             throw error instanceof EngineError ? error : new EngineError('UNAVAILABLE', `WebGPU failed: ${messageOf(error)}`);
         }
     };
+    return (range, limitMs) => (limitMs === undefined ? attempt(range) : within(limitMs, attempt(range)));
 }
 /** An error in the first lines, which are handwritten, is reported with its line. */
 async function compile(device, code, ownLines) {
@@ -73,6 +80,27 @@ async function compile(device, code, ownLines) {
         const { messages } = await module.getCompilationInfo();
         const first = messages.find(({ type }) => type === 'error');
         throw new EngineError('COMPILE', `${first && first.lineNum <= ownLines ? `Line ${first.lineNum}` : 'The GPU does not take the function'}: ${first?.message ?? messageOf(error)}`);
+    }
+}
+/**
+ * While the GPU works, the Worker only waits, so it can keep the time itself. Giving the device up frees what
+ * the task holds. Whether work that the GPU has begun ends early as well is up to the browser.
+ */
+async function within(limitMs, work) {
+    const used = current;
+    let timer;
+    const late = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+            forget(used);
+            void used?.then((device) => device.destroy(), () => { });
+            reject(new EngineError('TIMEOUT', 'The GPU did not finish in time.'));
+        }, limitMs);
+    });
+    try {
+        return await Promise.race([work, late]);
+    }
+    finally {
+        clearTimeout(timer);
     }
 }
 async function run({ device, layout, pipeline }, kernel, { start, count, items, args, outer }) {

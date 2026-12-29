@@ -17,6 +17,7 @@ export const japaneseLabels = {
     deleteBuffer: 'バッファー [BUFFER] を消す',
     implement: '関数 [FUNCTION] を [LANGUAGE] で実装 [SOURCE]',
     compare: '関数 [FUNCTION] を [ITEMS] に 引数 [ARGS] ブロックと実行先 [ENGINE] の最初の違い 許す差 [TOLERANCE]',
+    setTimeLimit: '計算の期限を [SECONDS] 秒にする',
     convertNumber: '[VALUE] を [TYPE] に変換',
     bitwise: '[A] [OPERATION] [B]（[TYPE]）',
     canConvert: '関数 [FUNCTION] は変換できる？',

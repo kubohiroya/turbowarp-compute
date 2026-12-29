@@ -27,4 +27,5 @@ export type RangeResult = {
     fault: number;
 };
 export type RunRange = (range: Range) => RangeResult;
-export type RunRangeLater = (range: Range) => Promise<RangeResult>;
+/** Gives up by itself after `limitMs`, if there is one. */
+export type RunRangeLater = (range: Range, limitMs?: number) => Promise<RangeResult>;

@@ -272,6 +272,16 @@
       ]
     },
     {
+      "opcode": "setTimeLimit",
+      "blockType": "COMMAND",
+      "arguments": [
+        {
+          "id": "SECONDS",
+          "type": "NUMBER"
+        }
+      ]
+    },
+    {
       "opcode": "startCount",
       "blockType": "COMMAND",
       "arguments": [

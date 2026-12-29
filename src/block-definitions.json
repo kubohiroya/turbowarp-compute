@@ -146,6 +146,18 @@
       }
     },
     {
+      "opcode": "setTimeLimit",
+      "blockType": "COMMAND",
+      "text": "set time limit of tasks to [SECONDS] seconds",
+      "description": "Tasks that start afterwards, in any sprite, fail with `TIMEOUT` when they take longer, counted from when they begin to run. 0 is no limit. It is 30 seconds when a project is opened.",
+      "arguments": {
+        "SECONDS": {
+          "type": "NUMBER",
+          "defaultValue": "30"
+        }
+      }
+    },
+    {
       "opcode": "startInto",
       "blockType": "COMMAND",
       "text": "start computing [FUNCTION] for [ITEMS] arguments [ARGS] on [ENGINE] into buffer [BUFFER] then call [THEN]",

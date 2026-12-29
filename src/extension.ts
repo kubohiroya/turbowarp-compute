@@ -9,7 +9,7 @@ import {bindArguments, MAX_ITEMS, readCount, readGiven, readItems, type GivenIte
 import type {Handwritten, Program} from './ir.js';
 import {isJapanese, japaneseLabels, japaneseMenuTexts} from './japanese-labels.js';
 import {BIT_OPERATIONS, lowerFunction, NUMBER_TYPES, type Lowered, type OuterVariable} from './lower.js';
-import {TaskManager, type TaskHandle, type TaskOutcome, type TaskRequest} from './manager.js';
+import {DEFAULT_TIMEOUT_MS, TaskManager, type TaskHandle, type TaskOutcome, type TaskRequest} from './manager.js';
 import {makeWorker} from './make-worker.js';
 import type {BlockUtility, RuntimeLike, ScratchApi, TurboWarpExtension} from './runtime-api.js';
 import {bitOperation, fit} from './scratch-math.js';
@@ -64,6 +64,7 @@ export class ComputeExtension implements TurboWarpExtension {
   private readonly buffers = new Buffers();
   /** By the hat of the function and the language. */
   private readonly implementations = new Map<string, Implementation>();
+  private timeoutMs = DEFAULT_TIMEOUT_MS;
   private taskCount = 0;
   private error = '';
 
@@ -76,6 +77,7 @@ export class ComputeExtension implements TurboWarpExtension {
       this.manager.release('The project was closed.');
       this.buffers.clear();
       this.implementations.clear();
+      this.timeoutMs = DEFAULT_TIMEOUT_MS;
     });
     this.runtime?.on('targetWasRemoved', (target: {id: string}) => {
       for (const task of this.tasks.values()) {
@@ -224,6 +226,15 @@ export class ComputeExtension implements TurboWarpExtension {
     }
   }
 
+  /** For the tasks that start from now on. */
+  public setTimeLimit({SECONDS}: {SECONDS: unknown}): void {
+    this.attempt(() => {
+      const seconds = this.scratch.Cast.toNumber(SECONDS);
+      if (seconds < 0) throw new ComputeError('INVALID_INPUT', 'The time limit must be 0 or more seconds.');
+      this.timeoutMs = seconds * 1000;
+    });
+  }
+
   public setBuffer({BUFFER, NUMBERS, TYPE}: Into & {NUMBERS: unknown; TYPE: unknown}): void {
     this.attempt(() => {
       const type = NUMBER_TYPES[this.scratch.Cast.toString(TYPE) as keyof typeof NUMBER_TYPES] ?? 'num';
@@ -352,7 +363,7 @@ export class ComputeExtension implements TurboWarpExtension {
     const outer = variables.map((variable) => this.read(variable));
     const input = readItems(given, itemRule, max);
     if (engine === 'webgpu') checkSinglePrecision(program, input, values, outer, bindings);
-    return {request: {kernel: {program, bindings}, input, args: values, outer, engine}, program, source};
+    return {request: {kernel: {program, bindings}, input, args: values, outer, engine, timeoutMs: this.timeoutMs}, program, source};
   }
 
   /** What was written by hand for the engine comes before the blocks. */

@@ -13,7 +13,7 @@ export interface TaskRequest {
     /** Values of the variables that the kernel reads. */
     outer?: readonly number[];
     engine: EngineChoice;
-    /** Counted from when the first range starts. Default 30 seconds. */
+    /** Counted from when the first range starts. 0 is no limit. Default 30 seconds. */
     timeoutMs?: number;
 }
 export interface TaskStats {
