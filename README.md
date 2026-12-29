@@ -41,7 +41,7 @@ Anything else is refused, and the error names the block: ordinary variables and 
 ## Requirements and safety
 
 - The extension runs unsandboxed, because it reads the blocks of the function.
-- TurboWarp-Named-Functions 0.20.0 or newer must be in the project.
+- TurboWarp-Named-Functions 0.22.0 or newer must be in the project.
 - An array can have up to 100,000 items, 16 tasks can wait, and a task may take 30 seconds.
 - Only the `type` of an argument is checked, not other rules of its schema.
 - WebGPU and handwritten WebAssembly or WGSL are planned but not available ([design, in Japanese](docs/design.ja.md)).

@@ -266,7 +266,7 @@ function readEngine(value: string): EngineChoice {
   throw new ComputeError('INVALID_INPUT', `There is no engine ${value}.`);
 }
 
-const noPort = () => new ComputeError('UNAVAILABLE', 'Add TurboWarp-Named-Functions 0.20.0 or newer to the project.');
+const noPort = () => new ComputeError('UNAVAILABLE', 'Add TurboWarp-Named-Functions 0.22.0 or newer to the project.');
 
 function describe(error: unknown): string {
   if (error instanceof ComputeError) return `${error.code}: ${error.message}`;

@@ -41,7 +41,7 @@
 ## 条件と安全性
 
 - 関数のブロックを読むため、サンドボックスなしで動きます。
-- 作品にTurboWarp-Named-Functions 0.20.0以降が必要です。
+- 作品にTurboWarp-Named-Functions 0.22.0以降が必要です。
 - 配列は10万件まで、待てる計算は16個まで、1つの計算は30秒までです。
 - 引数は `type` だけを調べ、Schemaのほかの制限は調べません。
 - WebGPUと、手書きのWebAssembly・WGSLは計画中で、まだ使えません（[設計](docs/design.ja.md)）。
