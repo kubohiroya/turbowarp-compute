@@ -146,6 +146,49 @@
             }
         },
         {
+            "opcode": "convertNumber",
+            "blockType": "REPORTER",
+            "text": "convert [VALUE] to [TYPE]",
+            "description": "Reports a number in another type: i32 or u32 (32-bit integers: the fraction is cut off and the rest wraps around), f32 (rounded to 32 bits), or f64 (unchanged). In a converted function it also decides the type that the engine computes with; anywhere else it works the same way.",
+            "arguments": {
+                "VALUE": {
+                    "type": "NUMBER",
+                    "defaultValue": "0"
+                },
+                "TYPE": {
+                    "type": "STRING",
+                    "defaultValue": "i32",
+                    "menu": "numberTypes"
+                }
+            }
+        },
+        {
+            "opcode": "bitwise",
+            "blockType": "REPORTER",
+            "text": "[A] [OPERATION] [B] in [TYPE]",
+            "description": "Converts both numbers to 32-bit integers and combines their bits, or shifts those of A by B places (0 to 31). In u32 the result is never negative, and >> fills with zeros; in i32 it keeps the sign.",
+            "arguments": {
+                "A": {
+                    "type": "NUMBER",
+                    "defaultValue": "6"
+                },
+                "OPERATION": {
+                    "type": "STRING",
+                    "defaultValue": "AND",
+                    "menu": "bitOperations"
+                },
+                "B": {
+                    "type": "NUMBER",
+                    "defaultValue": "3"
+                },
+                "TYPE": {
+                    "type": "STRING",
+                    "defaultValue": "i32",
+                    "menu": "integerTypes"
+                }
+            }
+        },
+        {
             "opcode": "canConvert",
             "blockType": "BOOLEAN",
             "text": "can function [FUNCTION] be converted?",
@@ -195,6 +238,32 @@
                 "engine",
                 "time",
                 "error"
+            ]
+        },
+        "numberTypes": {
+            "acceptReporters": false,
+            "items": [
+                "i32",
+                "u32",
+                "f32",
+                "f64"
+            ]
+        },
+        "integerTypes": {
+            "acceptReporters": false,
+            "items": [
+                "i32",
+                "u32"
+            ]
+        },
+        "bitOperations": {
+            "acceptReporters": false,
+            "items": [
+                "AND",
+                "OR",
+                "XOR",
+                "<<",
+                ">>"
             ]
         }
     }

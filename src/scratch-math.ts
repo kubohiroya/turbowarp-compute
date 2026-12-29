@@ -1,4 +1,4 @@
-import type {MathFunction} from './ir.js';
+import type {BitOperation, MathFunction, NumberType} from './ir.js';
 
 /** `mod` of the VM: the sign follows the divisor. */
 export function scratchMod(left: number, right: number): number {
@@ -32,3 +32,22 @@ export const scratchMath: Readonly<Record<MathFunction, (value: number) => numbe
   'e ^': Math.exp,
   '10 ^': (value) => Math.pow(10, value)
 };
+
+/** Brings a number into a type. The blocks and the JavaScript engine use the same, so they agree. */
+export const fit: Readonly<Record<NumberType, (value: number) => number>> = {
+  num: (value) => value,
+  f32: Math.fround,
+  i32: (value) => value | 0,
+  u32: (value) => value >>> 0
+};
+
+/** Works on 32 bits. Only `right` depends on the type before the result is brought into it. */
+export function bitOperation(name: BitOperation, type: 'i32' | 'u32', left: number, right: number): number {
+  switch (name) {
+    case 'and': return fit[type](left & right);
+    case 'or': return fit[type](left | right);
+    case 'xor': return fit[type](left ^ right);
+    case 'left': return fit[type](left << right);
+    case 'right': return type === 'i32' ? left >> right : left >>> right;
+  }
+}

@@ -1,15 +1,21 @@
 /**
- * The program that a function is lowered to, before any engine sees it. It works on numbers (f64) and
+ * The program that a function is lowered to, before any engine sees it. It works on numbers and
  * booleans only, has no side effect, and always ends in `return`.
  */
-export type ValueType = 'num' | 'bool';
+/** `num` is a number without a declared type: 64 bits on the CPU and 32 on a GPU. */
+export type NumberType = 'num' | 'f32' | 'i32' | 'u32';
+export type ValueType = NumberType | 'bool';
+export declare const isInteger: (type: ValueType) => type is "i32" | "u32";
 export declare const MATH_FUNCTIONS: readonly ["abs", "floor", "ceiling", "sqrt", "round", "sin", "cos", "tan", "asin", "acos", "atan", "ln", "log", "e ^", "10 ^"];
 export type MathFunction = (typeof MATH_FUNCTIONS)[number];
 export type Arithmetic = 'add' | 'subtract' | 'multiply' | 'divide' | 'mod';
+export type BitOperation = 'and' | 'or' | 'xor' | 'left' | 'right';
 export type Comparison = 'lt' | 'gt' | 'equals';
+/** Where `type` can be left out, it is `num`. Both sides of an operation have the same type. */
 export type Expression = {
     op: 'const';
     value: number;
+    type?: NumberType;
 } | {
     op: 'true' | 'false';
 } | {
@@ -18,11 +24,13 @@ export type Expression = {
     type: ValueType;
 } | {
     op: Arithmetic;
+    type?: NumberType;
     left: Expression;
     right: Expression;
 } | {
     op: 'math';
     name: MathFunction;
+    type?: NumberType;
     value: Expression;
 } | {
     op: Comparison;
@@ -39,14 +47,27 @@ export type Expression = {
 /** A boolean used as a number: 1 or 0. */
  | {
     op: 'number';
+    type?: NumberType;
     value: Expression;
+}
+/** A number of another type. To an integer, it loses its fraction and wraps around. */
+ | {
+    op: 'convert';
+    type: NumberType;
+    value: Expression;
+} | {
+    op: 'bits';
+    name: BitOperation;
+    type: 'i32' | 'u32';
+    left: Expression;
+    right: Expression;
 }
 /** A value from outside the function that was read when the task started; always a number. */
  | {
     op: 'outer';
     index: number;
 }
-/** Stops the task unless the value is a finite number, and a whole one if asked. */
+/** Stops the task unless the value (`num` or `f32`) is a finite number, and a whole one if asked. */
  | {
     op: 'checked';
     whole: boolean;
@@ -96,5 +117,7 @@ export interface Program extends FunctionBody {
     readonly functions: readonly FunctionBody[];
     /** How many values from outside there are. */
     readonly outer: number;
+    /** It asks for 64 bits, which a GPU does not have. */
+    readonly double?: boolean;
 }
 export declare function typeOf(expression: Expression): ValueType;

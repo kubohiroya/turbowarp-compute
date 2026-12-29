@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
 import {createJsEngine} from '../src/engine-js.js';
-import {arg, call, change, get, give, lower as convert, mandelbrot, mandelbrotSource, op, repeat, save, set, source, until, variable, when, type Node} from './helpers.js';
+import {arg, bits, call, change, get, give, into, lower as convert, mandelbrot, mandelbrotSource, math, op, repeat, save, set, source, until, variable, when, type Node} from './helpers.js';
 
 const a = source({a: 'number', on: 'boolean'});
 const lower = (...script: Node[]) => convert([a, save(script)]);
@@ -103,6 +103,42 @@ describe('converting a function', () => {
     expect(other([give({opcode: 'operator_random'})])(give(call('other', {n: 1})))).toContain('operator_random');
     expect(other([give(1)], {...source({n: 'number'}, 'other'), returns: {type: 'boolean'}})(give(call('other', {n: 1}))))
       .toContain('its blocks return a number');
+  });
+
+  it('keeps numbers of different types apart', () => {
+    const typed = {...source({}, 'typed'), parameters: {type: 'object', properties: {
+      i: {type: 'integer', format: 'int32'}, u: {type: 'integer', format: 'uint32'}, f: {type: 'number', format: 'float'}, n: {type: 'number'}
+    }}};
+    const say = (...script: Node[]) => { try { return convert([typed, save(script)]).program.result; } catch (error) { return (error as Error).message; } };
+    expect(say(give(op('add', arg('i'), 1)))).toBe('i32');
+    expect(say(give(op('add', op('gt', arg('n'), 1), arg('u'))))).toBe('u32');
+    expect(say(give(op('add', arg('f'), 0.1)))).toBe('f32');
+    expect(say(give(op('divide', arg('i'), arg('i'))))).toBe('num');
+    expect(say(give(math('floor', arg('i'))))).toBe('i32');
+    expect(say(give(math('sqrt', arg('i'))))).toContain('sqrt does not take i32; convert it to f32 or f64 first');
+    expect(say(give(op('add', arg('i'), 0.5)))).toContain('The other side is i32, which cannot hold 0.5');
+    expect(say(give(op('add', arg('u'), -1)))).toContain('u32, which cannot hold -1');
+    expect(say(give(op('add', arg('i'), arg('u'))))).toContain('i32 and u32 cannot be mixed; convert one of them first (block b');
+    expect(say(give(op('lt', arg('i'), arg('n'))))).toContain('i32 and a number without a type cannot be mixed');
+    expect(say(give(op('add', into(arg('n'), 'i32'), arg('i'))))).toBe('i32');
+    expect(say(give(bits(arg('n'), 'XOR', arg('i'), 'u32')))).toBe('u32');
+    expect(say(set('v', into(0, 'i32')), change('v', 1), repeat(arg('i'), set('v', 5)), give(get('v')))).toBe('i32');
+    expect(say(set('v', 0), set('v', arg('i')), give(get('v')))).toContain('The thread variable v is a number without a type, but the value is i32');
+    expect(say(when(op('gt', arg('n'), 1), [give(arg('i'))], [give(0)]))).toBe('i32');
+    expect(say(when(op('gt', arg('n'), 1), [give(arg('i'))], [give(arg('f'))]))).toContain('The result of typed is i32, but the value is f32');
+  });
+
+  it('follows the formats of a definition', () => {
+    const made = (rule: object, returns?: Record<string, unknown>) =>
+      ({...source({}, 'f'), parameters: {type: 'object', properties: {a: rule}}, ...(returns ? {returns} : {})});
+    const converted = (rule: object, returns?: Record<string, unknown>) => convert([made(rule, returns), save([give(arg('a'))])]).program;
+    expect(converted({type: 'integer', format: 'int32'}, {type: 'integer'}).result).toBe('i32');
+    expect(converted({type: 'number'}).double).toBeUndefined();
+    expect(converted({type: 'number', format: 'double'})).toMatchObject({result: 'num', double: true});
+    expect(() => converted({type: 'integer', format: 'int64'})).toThrow('has the format "int64", but an integer can only be int32 or uint32');
+    expect(() => converted({type: 'number', format: 'int32'})).toThrow('has the format "int32"');
+    expect(() => converted({type: 'number'}, {type: 'integer', format: 'int32'})).toThrow('The result of f is i32');
+    expect(convert([made({type: 'number'}, {type: 'integer', format: 'int32'}), save([give(7)])]).program.result).toBe('i32');
   });
 
   it('does not follow a stack or an expression without end', () => {

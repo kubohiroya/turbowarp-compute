@@ -8,7 +8,7 @@ import {CALL_BLOCKS_PORT, FUNCTION_CALLS_PORT, type FunctionSource, type SavedBl
 import {japaneseLabels} from '../src/japanese-labels.js';
 import type {TaskCallbacks, TaskManager, TaskOutcome, TaskRequest} from '../src/manager.js';
 import type {ScratchApi} from '../src/runtime-api.js';
-import {arg, call, CALL_OPCODE, give, op, port, save, source, variable} from './helpers.js';
+import {arg, call, CALL_OPCODE, give, into, op, port, save, source, variable} from './helpers.js';
 
 const util = {target: {id: 'cat'}};
 const functions: Record<string, {source: FunctionSource; blocks: SavedBlocks}> = {};
@@ -182,11 +182,29 @@ describe('starting a task', () => {
     expect(gpu('[1,16777216,-0.3]')).toBe('');
     expect(submitted[0]!.request.engine).toBe('webgpu');
     expect(gpu('[1,16777217]')).toContain('Item 1 (from 0) is 16777217. WebGPU works with 32-bit numbers');
-    expect(gpu('[1]', '{"by":1e300}')).toContain('An argument or variable is 1e+300');
+    expect(gpu('[1]', '{"by":1e300}')).toContain('An argument is 1e+300');
     define(source({x: 'number'}, 'far'), give(op('add', arg('x'), 20000000)));
     start('far', '[1]', '{}', 'show', 'webgpu');
     expect(extension.lastError()).toContain('A number in the function is 20000000');
     start('far', '[1]');
+    expect(extension.lastError()).toBe('');
+  });
+
+  it('brings values into the declared type, or refuses them', () => {
+    const made = source({}, 'typed');
+    define({...made, parameters: {type: 'object', properties: {x: {type: 'integer', format: 'uint32'}, by: {type: 'number', format: 'float'}}}},
+      give(op('multiply', into(arg('x'), 'f32'), arg('by'))));
+    start('typed', '[4294967295,0]', '{"by":0.1}', 'show', 'webgpu');
+    expect(extension.lastError()).toBe('');
+    expect(submitted[0]!.request.args).toEqual([Math.fround(0.1)]);
+    start('typed', '[1,-1]', '{"by":0.1}');
+    expect(extension.lastError()).toBe('INVALID_INPUT: Item 1 (from 0) is -1, which does not fit into u32.');
+    start('typed', '[1]', '{"by":1e300}');
+    expect(extension.lastError()).toContain('does not fit into f32');
+    define(source({x: 'number'}, 'wide'), give(into(arg('x'), 'f64')));
+    start('wide', '[1]', '{}', 'show', 'webgpu');
+    expect(extension.lastError()).toContain('64 bits');
+    start('wide', '[1]');
     expect(extension.lastError()).toBe('');
   });
 
@@ -237,6 +255,15 @@ describe('the blocks', () => {
     expect(extension.lastError()).toBe('');
     expect(extension.canConvert({FUNCTION: 'random'}, util)).toBe(false);
     expect(extension.lastError()).toContain('operator_random');
+  });
+
+  it('convert numbers and combine bits without a conversion of the function', () => {
+    const into = (VALUE: unknown, TYPE: string) => extension.convertNumber({VALUE, TYPE});
+    expect([into('-3.7', 'i32'), into(-1, 'u32'), into(0.1, 'f32'), into(0.1, 'f64'), into('pear', 'i32')])
+      .toEqual([-3, 4294967295, Math.fround(0.1), 0.1, 0]);
+    const bits = (A: number, OPERATION: string, B: number, TYPE = 'i32') => extension.bitwise({A, OPERATION, B, TYPE});
+    expect([bits(6, 'AND', 3), bits(6, 'OR', 3), bits(6, 'XOR', 3), bits(1, '<<', 31), bits(1, '<<', 31, 'u32'), bits(-8, '>>', 1), bits(-8, '>>', 1, 'u32')])
+      .toEqual([2, 7, 5, -2147483648, 2147483648, -4, 2147483644]);
   });
 
   it('ask for Named Functions when it is not there', () => {

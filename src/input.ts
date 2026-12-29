@@ -1,11 +1,18 @@
 import {ComputeError} from './errors.js';
 import type {FunctionSource} from './function-port.js';
-import type {Program} from './ir.js';
+import {isInteger, type Program, type ValueType} from './ir.js';
 import type {Binding} from './kernel.js';
 import {ruleOf} from './lower.js';
+import {fit} from './scratch-math.js';
 
 /** Arrays travel as JSON text on the main thread, which larger ones would hold up. */
 export const MAX_ITEMS = 100_000;
+
+/** What a value has to be: the type of the JSON Schema, and the one it is computed with. */
+export interface ItemRule {
+  rule: string;
+  type: ValueType;
+}
 
 export type TaskInput = {items: Float64Array<ArrayBuffer>} | {count: number};
 
@@ -27,29 +34,30 @@ function parse(value: unknown, what: string): unknown {
  */
 export function bindArguments(
   source: FunctionSource, params: Program['params'], text: unknown, counted: boolean
-): {bindings: Binding[]; args: number[]; itemRule: string} {
+): {bindings: Binding[]; args: number[]; itemRule: ItemRule} {
   const values = parse(text, 'The arguments');
   if (typeof values !== 'object' || values === null || Array.isArray(values)) throw invalid('The arguments must be a JSON object.');
   const given = values as Record<string, unknown>;
   for (const name of Object.keys(given)) {
     if (!params.some((param) => param.name === name)) throw invalid(`${source.name} has no argument ${name}.`);
   }
+  const ruled = ({name, type}: Program['params'][number]): ItemRule => ({rule: ruleOf(source, name), type});
   const args: number[] = [];
   const free = params.filter(({name}) => !Object.hasOwn(given, name));
   if (free.length < 1 || free.length > 2) {
     throw invalid(`Leave out one or two arguments of ${source.name} for the item and its number; ${free.length} are left out.`);
   }
   const numbered = counted ? free[0]! : free[1];
-  if (numbered && numbered.type !== 'num') throw invalid(`Argument ${numbered.name} receives a number.`);
+  if (numbered && numbered.type === 'bool') throw invalid(`Argument ${numbered.name} receives a number.`);
   const bindings = params.map((param): Binding => {
     if (param === free[0]) return 'item';
     if (param === free[1]) return 'index';
-    return {arg: args.push(toNumber(given[param.name], ruleOf(source, param.name), `Argument ${param.name}`)) - 1};
+    return {arg: args.push(toNumber(given[param.name], ruled(param), `Argument ${param.name}`)) - 1};
   });
-  return {bindings, args, itemRule: ruleOf(source, free[0]!.name)};
+  return {bindings, args, itemRule: ruled(free[0]!)};
 }
 
-export function readItems(value: unknown, rule: string): TaskInput {
+export function readItems(value: unknown, rule: ItemRule): TaskInput {
   const list = parse(value, 'The items');
   if (!Array.isArray(list)) throw invalid('The items must be a JSON array.');
   limit(list.length);
@@ -66,12 +74,16 @@ function limit(count: number): void {
   if (count > MAX_ITEMS) throw new ComputeError('LIMIT', `${count} items are more than the ${MAX_ITEMS} a task can take.`);
 }
 
-function toNumber(value: unknown, rule: string, what: string, item?: number): number {
+function toNumber(value: unknown, {rule, type}: ItemRule, what: string, item?: number): number {
   if (rule === 'boolean') {
     if (typeof value !== 'boolean') throw invalid(`${what} must be true or false.`, item);
     return value ? 1 : 0;
   }
   if (typeof value !== 'number' || !Number.isFinite(value)) throw invalid(`${what} must be a number.`, item);
   if (rule === 'integer' && !Number.isInteger(value)) throw invalid(`${what} must be a whole number.`, item);
-  return value;
+  if (type === 'bool') return value;
+  const fitting = fit[type](value);
+  // -0 is 0 as an integer.
+  if (isInteger(type) ? fitting !== value : !Number.isFinite(fitting)) throw invalid(`${what} is ${value}, which does not fit into ${type}.`, item);
+  return fitting;
 }

@@ -1,6 +1,6 @@
-import type {Expression, FunctionBody, Statement} from './ir.js';
+import {isInteger, type Expression, type FunctionBody, type Statement} from './ir.js';
 import type {Kernel, RunRange} from './kernel.js';
-import {scratchMath, scratchMod} from './scratch-math.js';
+import {bitOperation, fit, scratchMath, scratchMod} from './scratch-math.js';
 
 /**
  * Runs a program as nested functions. It is the reference for the other engines, and needs no code
@@ -127,6 +127,7 @@ function compileExpression(expression: Expression, firstLocal: number, scope: Sc
     case 'param': { const {index} = expression; return (values) => values[index]!; }
     case 'local': { const index = firstLocal + expression.index; return (values) => values[index]!; }
     case 'number': return compile(expression.value);
+    case 'convert': { const value = compile(expression.value); const into = fit[expression.type]; return (values) => into(value(values)); }
     case 'outer': { const {index} = expression; return () => scope.outer[index]!; }
     case 'checked': {
       const value = compile(expression.value);
@@ -141,12 +142,31 @@ function compileExpression(expression: Expression, firstLocal: number, scope: Sc
     case 'math': {
       const value = compile(expression.value);
       const apply = scratchMath[expression.name];
-      return (values) => apply(clean(value(values)));
+      const into = fit[expression.type ?? 'num'];
+      return (values) => into(apply(clean(value(values))));
     }
   }
   const left = compile(expression.left);
   const right = compile(expression.right);
   // Both sides are always worked out, as the blocks do.
+  if (expression.op === 'bits') {
+    const {name, type} = expression;
+    return (values) => bitOperation(name, type, left(values), right(values));
+  }
+  if ('type' in expression && expression.type) {
+    const into = fit[expression.type];
+    const whole = isInteger(expression.type);
+    switch (expression.op) {
+      case 'add': return (values) => into(clean(left(values)) + clean(right(values)));
+      case 'subtract': return (values) => into(clean(left(values)) - clean(right(values)));
+      // The product of two integers can have more digits than a number holds.
+      case 'multiply': return whole ? (values) => into(Math.imul(left(values), right(values)))
+        : (values) => into(clean(left(values)) * clean(right(values)));
+      case 'divide': return (values) => into(clean(left(values)) / clean(right(values)));
+      case 'mod': return whole ? (values) => into(known(scratchMod(left(values), right(values))))
+        : (values) => into(scratchMod(clean(left(values)), clean(right(values))));
+    }
+  }
   switch (expression.op) {
     case 'add': return (values) => clean(left(values)) + clean(right(values));
     case 'subtract': return (values) => clean(left(values)) - clean(right(values));

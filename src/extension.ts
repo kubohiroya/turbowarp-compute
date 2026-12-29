@@ -2,13 +2,14 @@ import {extensionConfig} from './config.js';
 import definitions from './block-definitions.json' with {type: 'json'};
 import {ComputeError} from './errors.js';
 import {CALL_BLOCKS_PORT, FUNCTION_CALLS_PORT, type FunctionCallsPort, type FunctionSource} from './function-port.js';
-import {bindArguments, readCount, readItems, type TaskInput} from './input.js';
+import {bindArguments, readCount, readItems, type ItemRule, type TaskInput} from './input.js';
 import type {Program} from './ir.js';
 import {isJapanese, japaneseLabels, japaneseMenuTexts} from './japanese-labels.js';
-import {lowerFunction, type Lowered, type OuterVariable} from './lower.js';
+import {BIT_OPERATIONS, lowerFunction, NUMBER_TYPES, type Lowered, type OuterVariable} from './lower.js';
 import {TaskManager, type TaskHandle, type TaskOutcome} from './manager.js';
 import {makeWorker} from './make-worker.js';
 import type {BlockUtility, RuntimeLike, ScratchApi, TurboWarpExtension} from './runtime-api.js';
+import {bitOperation, fit} from './scratch-math.js';
 import {checkSinglePrecision} from './single-precision.js';
 import type {EngineChoice} from './worker.js';
 
@@ -142,12 +143,28 @@ export class ComputeExtension implements TurboWarpExtension {
     }
   }
 
+  public convertNumber({VALUE, TYPE}: {VALUE: unknown; TYPE: unknown}): number {
+    return this.into(VALUE, TYPE);
+  }
+
+  public bitwise({A, OPERATION, B, TYPE}: {A: unknown; OPERATION: unknown; B: unknown; TYPE: unknown}): number {
+    const type = this.scratch.Cast.toString(TYPE) === 'u32' ? 'u32' : 'i32';
+    const name = BIT_OPERATIONS[this.scratch.Cast.toString(OPERATION) as keyof typeof BIT_OPERATIONS] ?? 'and';
+    return bitOperation(name, type, this.into(A, type), this.into(B, type));
+  }
+
+  /** The same as a converted function does. */
+  private into(value: unknown, type: unknown): number {
+    const name = this.scratch.Cast.toString(type) as keyof typeof NUMBER_TYPES;
+    return fit[NUMBER_TYPES[name] ?? 'num'](this.scratch.Cast.toNumber(value));
+  }
+
   public lastError(): string {
     return this.error;
   }
 
   private startThenCall(
-    args: StartArgs & {THEN: unknown}, input: (rule: string) => TaskInput, counted: boolean, util: BlockUtility
+    args: StartArgs & {THEN: unknown}, input: (rule: ItemRule) => TaskInput, counted: boolean, util: BlockUtility
   ): void {
     const callee = this.scratch.Cast.toString(args.THEN);
     const targetId = util.target.id;
@@ -157,7 +174,7 @@ export class ComputeExtension implements TurboWarpExtension {
   }
 
   private startPromise(
-    args: StartArgs, input: (rule: string) => TaskInput, counted: boolean, util: BlockUtility
+    args: StartArgs, input: (rule: ItemRule) => TaskInput, counted: boolean, util: BlockUtility
   ): string {
     const port = this.port();
     if (!port) {
@@ -174,7 +191,7 @@ export class ComputeExtension implements TurboWarpExtension {
 
   /** Every start makes a task, also one that cannot run, so that its end is always reported the same way. */
   private start(
-    args: StartArgs, input: (rule: string) => TaskInput, counted: boolean, targetId: string,
+    args: StartArgs, input: (rule: ItemRule) => TaskInput, counted: boolean, targetId: string,
     settled: (outcome: Settled, task: TaskRecord) => void
   ): void {
     const task: TaskRecord = {id: ++this.taskCount, targetId, state: 'queued', progress: 0, engine: '', ms: 0, error: ''};
@@ -194,7 +211,7 @@ export class ComputeExtension implements TurboWarpExtension {
       const engine = readEngine(this.scratch.Cast.toString(args.ENGINE));
       const outer = variables.map((variable) => this.read(variable));
       const items = input(itemRule);
-      if (engine === 'webgpu') checkSinglePrecision(program, items, [...values, ...outer]);
+      if (engine === 'webgpu') checkSinglePrecision(program, items, values, outer, bindings);
       task.handle = this.manager.submit({kernel: {program, bindings}, input: items, args: values, outer, engine}, {
         onStarted: () => { task.state = 'running'; },
         onProgress: (done, total) => { task.progress = Math.floor((done / total) * 100); },

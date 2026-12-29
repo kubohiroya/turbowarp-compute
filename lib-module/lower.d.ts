@@ -1,5 +1,19 @@
 import type { FunctionCallsPort, FunctionSource, SavedBlocks } from './function-port.js';
 import { type Program } from './ir.js';
+export declare const BIT_OPERATIONS: {
+    readonly AND: "and";
+    readonly OR: "or";
+    readonly XOR: "xor";
+    readonly '<<': "left";
+    readonly '>>': "right";
+};
+/** The types by their names in the blocks. `f64` is a number without a type that asks for its 64 bits. */
+export declare const NUMBER_TYPES: {
+    readonly i32: "i32";
+    readonly u32: "u32";
+    readonly f32: "f32";
+    readonly f64: "num";
+};
 /** Where the scripts are found. */
 export interface Project {
     port: Pick<FunctionCallsPort, 'returnOpcode' | 'argumentName' | 'resolve'>;

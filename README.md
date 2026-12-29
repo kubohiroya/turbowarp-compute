@@ -34,6 +34,7 @@ The function that receives the results runs like any other script. To draw thous
 
 - Numbers, function arguments, arithmetic, `mod`, `round`, comparisons, `and`, `or`, `not`, and the math block (`abs`, `sqrt`, `sin`, …)
 - `if`, `if else`, `repeat`, `repeat until`, and `return`
+- `convert to` and the bit operations of this extension
 - Thread variables of the Temporary Variables extension: set, change, and read
 - Reading an ordinary variable that holds a number. Every item sees the value it had when the task started.
 - `call` blocks with one input for each argument, if the other function can be converted too and no function calls itself
@@ -46,11 +47,29 @@ Anything else is refused, and the error names the block: setting ordinary variab
 - An item whose result is not a finite number, or that compares such a value, fails the task. The error gives its number, counted from 0.
 - The stop button, the green flag and deleting the clone cancel its tasks; the function to call afterwards is not called.
 
+### Number types
+
+Without a type, a number has 64 bits on the CPU and 32 bits on WebGPU. A type makes all engines compute the same way:
+
+| Type | Argument or result in the definition | Values |
+|---|---|---|
+| i32 | `{"type":"integer","format":"int32"}` | whole numbers from -2,147,483,648 to 2,147,483,647 |
+| u32 | `{"type":"integer","format":"uint32"}` | whole numbers from 0 to 4,294,967,295 |
+| f32 | `{"type":"number","format":"float"}` | 32 bits, about 7 digits |
+| f64 | `{"type":"number","format":"double"}` | 64 bits; not on WebGPU |
+
+- `convert (x) to [i32]` gives a value a type. A thread variable has the type of the first value it is set to, so start with `convert (0) to [i32]`.
+- Different types cannot be mixed in one block; the error names it. Numbers typed into a block follow the other side.
+- Integers wrap around when they get too large. Dividing two integers gives a fraction without a type.
+- `(a) [AND] (b) in [u32]` combines or shifts bits. The operations are `AND`, `OR`, `XOR`, `<<` and `>>`.
+- Results in i32 and u32 are exactly the same on all three engines.
+- An ordinary `call function` knows no types: only the two blocks above convert there. Convert after every step that can overflow if it has to give the same result, and keep products below 2 ** 53.
+
 ### WebGPU
 
 Choose `WebGPU` for long work on many items; for little work, starting the GPU takes longer than it saves. `auto` never chooses it, and it is never replaced by another engine, because its results differ slightly:
 
-- Numbers have 32 bits, about 7 digits. Items, arguments, variables and constants that are whole numbers above 16,777,216, or too large, are refused at the start.
+- Numbers without a type have 32 bits, about 7 digits. Items, arguments, variables and constants that are whole numbers above 16,777,216, or too large, are refused at the start.
 - Where Scratch goes on with infinity or 0, such as after dividing by 0 or `sqrt` of -1, the task fails and names the item.
 - One item may go round its loops 100,000 times in all.
 - It needs a browser with WebGPU and a page from HTTPS. Otherwise the task fails with `UNAVAILABLE`.
@@ -60,12 +79,12 @@ Choose `WebGPU` for long work on many items; for little work, starting the GPU t
 - The extension runs unsandboxed, because it reads the blocks of the function.
 - TurboWarp-Named-Functions 0.22.0 or newer must be in the project.
 - An array can have up to 100,000 items, 16 tasks can wait, and a task may take 30 seconds.
-- Only the `type` of an argument is checked, not other rules of its schema.
+- Only the `type` and `format` of an argument are checked, not other rules of its schema.
 - Handwritten WebAssembly or WGSL is planned but not available ([design, in Japanese](docs/design.ja.md)).
 
 ## Load the extension
 
-Load it unsandboxed from `https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-compute@0.2.0/dist/compute.js`. WebGPU, variables and calls need 0.2.0 or newer.
+Load it unsandboxed from `https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-compute@0.3.0/dist/compute.js`. WebGPU, variables and calls need 0.2.0 or newer, number types 0.3.0.
 
 ## Block reference
 
@@ -154,6 +173,30 @@ Stops a task. Its function in `then call` is not called; an `await` for it repor
 | Type | Command |
 | Opcode | `cancelTask` |
 | `TASK` | String, default: `` |
+
+### `convert [VALUE] to [TYPE]`
+
+Reports a number in another type: i32 or u32 (32-bit integers: the fraction is cut off and the rest wraps around), f32 (rounded to 32 bits), or f64 (unchanged). In a converted function it also decides the type that the engine computes with; anywhere else it works the same way.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `convertNumber` |
+| `VALUE` | Number, default: `0` |
+| `TYPE` | String, default: `i32` |
+
+### `[A] [OPERATION] [B] in [TYPE]`
+
+Converts both numbers to 32-bit integers and combines their bits, or shifts those of A by B places (0 to 31). In u32 the result is never negative, and >> fills with zeros; in i32 it keeps the sign.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `bitwise` |
+| `A` | Number, default: `6` |
+| `OPERATION` | String, default: `AND` |
+| `B` | Number, default: `3` |
+| `TYPE` | String, default: `i32` |
 
 ### `can function [FUNCTION] be converted?`
 

@@ -1,5 +1,7 @@
 import { ComputeError } from './errors.js';
+import { isInteger } from './ir.js';
 import { ruleOf } from './lower.js';
+import { fit } from './scratch-math.js';
 /** Arrays travel as JSON text on the main thread, which larger ones would hold up. */
 export const MAX_ITEMS = 100000;
 const invalid = (message, item) => new ComputeError('INVALID_INPUT', message, item === undefined ? {} : { item });
@@ -26,22 +28,23 @@ export function bindArguments(source, params, text, counted) {
         if (!params.some((param) => param.name === name))
             throw invalid(`${source.name} has no argument ${name}.`);
     }
+    const ruled = ({ name, type }) => ({ rule: ruleOf(source, name), type });
     const args = [];
     const free = params.filter(({ name }) => !Object.hasOwn(given, name));
     if (free.length < 1 || free.length > 2) {
         throw invalid(`Leave out one or two arguments of ${source.name} for the item and its number; ${free.length} are left out.`);
     }
     const numbered = counted ? free[0] : free[1];
-    if (numbered && numbered.type !== 'num')
+    if (numbered && numbered.type === 'bool')
         throw invalid(`Argument ${numbered.name} receives a number.`);
     const bindings = params.map((param) => {
         if (param === free[0])
             return 'item';
         if (param === free[1])
             return 'index';
-        return { arg: args.push(toNumber(given[param.name], ruleOf(source, param.name), `Argument ${param.name}`)) - 1 };
+        return { arg: args.push(toNumber(given[param.name], ruled(param), `Argument ${param.name}`)) - 1 };
     });
-    return { bindings, args, itemRule: ruleOf(source, free[0].name) };
+    return { bindings, args, itemRule: ruled(free[0]) };
 }
 export function readItems(value, rule) {
     const list = parse(value, 'The items');
@@ -60,7 +63,7 @@ function limit(count) {
     if (count > MAX_ITEMS)
         throw new ComputeError('LIMIT', `${count} items are more than the ${MAX_ITEMS} a task can take.`);
 }
-function toNumber(value, rule, what, item) {
+function toNumber(value, { rule, type }, what, item) {
     if (rule === 'boolean') {
         if (typeof value !== 'boolean')
             throw invalid(`${what} must be true or false.`, item);
@@ -70,5 +73,11 @@ function toNumber(value, rule, what, item) {
         throw invalid(`${what} must be a number.`, item);
     if (rule === 'integer' && !Number.isInteger(value))
         throw invalid(`${what} must be a whole number.`, item);
-    return value;
+    if (type === 'bool')
+        return value;
+    const fitting = fit[type](value);
+    // -0 is 0 as an integer.
+    if (isInteger(type) ? fitting !== value : !Number.isFinite(fitting))
+        throw invalid(`${what} is ${value}, which does not fit into ${type}.`, item);
+    return fitting;
 }
