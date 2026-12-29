@@ -1,6 +1,9 @@
-import {isInteger, typeOf, type Expression, type FunctionBody, type MathFunction, type NumberType, type Statement, type ValueType} from './ir.js';
-import type {Kernel, RunRange} from './kernel.js';
+import {
+  isHandwritten, isInteger, typeOf, type Expression, type FunctionBody, type Handwritten, type MathFunction, type NumberType, type Statement, type ValueType
+} from './ir.js';
+import type {AnyKernel, Kernel, RunRange} from './kernel.js';
 import {fit, scratchMath, scratchMod} from './scratch-math.js';
+import {assembleWat, compileError, signatureText, TYPE_CODES, WAT_TYPES} from './wat.js';
 
 /**
  * Turns a program into a WebAssembly module.
@@ -10,7 +13,7 @@ import {fit, scratchMath, scratchMod} from './scratch-math.js';
  *
  * A number that cannot be used stops the module with a trap; the global `at` then tells how far it got.
  * The values from outside are kept in the globals after it.
- * Only the functions of `scratch-math.ts` are imported.
+ * Only the functions of `scratch-math.ts` are imported, and a handwritten function imports nothing.
  */
 type Code = number[];
 const F64 = 0x7c, F32 = 0x7d, I32 = 0x7f, VOID = 0x40;
@@ -44,47 +47,115 @@ interface Imported {name: string; arity: number; apply: (...values: number[]) =>
 export interface WasmModule {
   bytes: Uint8Array<ArrayBuffer>;
   imports: Record<string, (...values: number[]) => number>;
+  /** The line of a handwritten source behind a place in the bytes. */
+  lineAt?(offset: number): number | undefined;
 }
 
-export function compileWasm({program, bindings}: Kernel): WasmModule {
+/** Functions of a module after the imported ones, with their types as WebAssembly has them. */
+interface Compiled {params: Code; results: Code; body: Code}
+
+export function compileWasm(kernel: AnyKernel): WasmModule {
+  const {program, bindings} = kernel;
+  if (isHandwritten(program)) return compileHandwritten({program, bindings});
   const imported: Imported[] = [];
-  const wasmType = (type: ValueType) => (type === 'num' ? F64 : type === 'f32' ? F32 : I32);
   const importIndex = (name: string, arity: number, apply: Imported['apply']): number => {
     const found = imported.findIndex((entry) => entry.name === name);
     return found >= 0 ? found : imported.push({name, arity, apply}) - 1;
   };
   const functions = [...program.functions, program];
   // Imports come first in the numbering of functions. The first round finds them all, the second uses them.
-  const compileAll = () => functions.map((body) => compileFunction(body, wasmType, importIndex, (index) => imported.length + index));
+  const compileAll = () => functions.map((body): Compiled => ({
+    params: body.params.map(({type}) => wasmType(type)), results: [wasmType(body.result)],
+    body: compileFunction(body, importIndex, (index) => imported.length + index)
+  }));
   compileAll();
-  const bodies = compileAll();
+  const compiled = compileAll();
+  return {
+    bytes: assemble(kernel, compiled, imported, functions.length - 1, program.outer),
+    imports: Object.fromEntries(imported.map(({name, apply}) => [name, apply]))
+  };
+}
 
-  const kernelIndex = imported.length + functions.length - 1;
+function compileHandwritten({program, bindings}: Kernel<Handwritten>): WasmModule {
+  const functions = assembleWat(program.source);
+  const at = functions.length === 1 ? 0 : functions.findIndex(({name}) => name === '$kernel');
+  if (at < 0) throw compileError(functions.length ? 'One of the functions must have the name $kernel.' : 'There is no function.');
+  const {params, results, line} = functions[at]!;
+  const found = signatureText(params, results.join(' '));
+  const expected = signatureText(program.params.map(({type}) => WAT_TYPES[type]), WAT_TYPES[program.result]);
+  if (found !== expected) throw compileError(`The function is ${found}, but its definition needs ${expected}.`, line);
+  const compiled = functions.map((made): Compiled => ({
+    params: made.params.map((type) => TYPE_CODES[type]), results: made.results.map((type) => TYPE_CODES[type]),
+    body: functionBody(made.locals.map((type) => TYPE_CODES[type]), made.code)
+  }));
+  const map: {end: number} = {end: 0};
+  const bytes = assemble({program, bindings}, compiled, [], at, 0, map);
+  return {
+    bytes, imports: {},
+    lineAt(offset) {
+      let end = map.end;
+      for (let index = functions.length - 1; index >= 0; index--) {
+        const start = end - compiled[index]!.body.length;
+        const {code, lines, line: first} = functions[index]!;
+        // The code stands before the `end` that closes the function.
+        if (offset >= start) return lines.filter(({at: from}) => end - 1 - code.length + from <= offset).at(-1)?.line ?? first;
+        end = start;
+      }
+      return undefined;
+    }
+  };
+}
 
-  // map's own parameters: 0 count, 1 start, 2 input, 3 output, 4... arguments. Its local is the position.
+/** Checks the source of a handwritten function without running it. */
+export function checkWat(program: Handwritten): void {
+  const {bytes, lineAt} = compileWasm({program, bindings: program.params.map((_, arg) => ({arg}))});
+  if (WebAssembly.validate(bytes)) return;
+  let message = 'The function is not valid WebAssembly.';
+  try {
+    new WebAssembly.Module(bytes);
+  } catch (error) {
+    message = String((error as Error).message);
+  }
+  // The place is part of the text in Chromium and Safari does without. What stands before it is about the module.
+  const offset = /@\+(\d+)/u.exec(message)?.[1];
+  const detail = message.replace(/^.*?failed: /u, '').replace(/ @\+\d+$/u, '');
+  throw compileError(detail, offset === undefined ? undefined : lineAt?.(Number(offset)));
+}
+
+const wasmType = (type: ValueType) => (type === 'num' ? F64 : type === 'f32' ? F32 : I32);
+
+/** Puts `map` after the functions. The end of the last function is noted in `place`. */
+function assemble(
+  {program: {params, result}, bindings}: AnyKernel, functions: readonly Compiled[], imported: readonly Imported[],
+  kernel: number, outerCount: number, place?: {end: number}
+): Uint8Array<ArrayBuffer> {
+  // map's own parameters: 0 count, 1 start, 2 input, 3 output, 4... arguments. Its locals are the position and a result.
   const argCount = bindings.reduce((most, binding) => (typeof binding === 'object' ? Math.max(most, binding.arg + 1) : most), 0);
-  const at = 4 + argCount + program.outer;
-  const outer = Array.from({length: program.outer}, (_, index) => index);
+  const at = 4 + argCount + outerCount;
+  const outer = Array.from({length: outerCount}, (_, index) => index);
   const position: Code = [GET, 1, GET, ...u32(at), F64_OF_I32, F64_ADD];
   const pass = bindings.flatMap((binding, index): Code => {
     const value = binding === 'index' ? position
       : binding === 'item' ? [GET, 2, 0x2b, 3, 0] : [GET, ...u32(4 + binding.arg)];
-    return [...value, ...OF_F64[program.params[index]!.type]];
+    return [...value, ...OF_F64[params[index]!.type]];
   });
   const advance = (local: number, by: number): Code => [GET, ...u32(local), I32_CONST, by, I32_ADD, SET, ...u32(local)];
-  const mapBody = functionBody([I32], [
+  // Functions made from blocks look at their results themselves.
+  const checked: Code = !place || !['num', 'f32'].includes(result) ? [] : [
+    TEE, ...u32(at + 1), GET, ...u32(at + 1), F64_SUB, ...f64(0), F64_NE, IF, VOID, UNREACHABLE, END, GET, ...u32(at + 1)
+  ];
+  const mapBody = functionBody([I32, F64], [
     ...outer.flatMap((index) => [GET, ...u32(4 + argCount + index), 0x24, ...u32(1 + index)]),
     BLOCK, VOID, LOOP, VOID, GET, ...u32(at), GET, 0, I32_GE, BR_IF, 1,
     GET, ...u32(at), 0x24, 0,
-    GET, 3, ...pass, CALL, ...u32(kernelIndex), ...TO_F64[program.result], 0x39, 3, 0,
+    GET, 3, ...pass, CALL, ...u32(imported.length + kernel), ...TO_F64[result], ...checked, 0x39, 3, 0,
     ...advance(2, 8), ...advance(3, 8), ...advance(at, 1), BR, 0, END, END
   ]);
-
   const types = [
     functionType([F64], [F64]),
     functionType([F64, F64], [F64]),
-    ...functions.map(({params, result}) => functionType(params.map(({type}) => wasmType(type)), [wasmType(result)])),
-    functionType([I32, F64, I32, I32, ...Array<number>(argCount + program.outer).fill(F64)], [])
+    ...functions.map((made) => functionType(made.params, made.results)),
+    functionType([I32, F64, I32, I32, ...Array<number>(argCount + outerCount).fill(F64)], [])
   ];
   const bytes = new Uint8Array([
     0x00, 0x61, 0x73, 0x6d, 1, 0, 0, 0,
@@ -94,15 +165,16 @@ export function compileWasm({program, bindings}: Kernel): WasmModule {
     ...section(5, [[0, 1]]),
     ...section(6, [[I32, 1, I32_CONST, 0, END], ...outer.map(() => [F64, 1, ...f64(0), END])]),
     ...section(7, [
-      [...text('map'), 0, ...u32(kernelIndex + 1)], [...text('memory'), 2, 0], [...text('at'), 3, 0]
+      [...text('map'), 0, ...u32(imported.length + functions.length)], [...text('memory'), 2, 0], [...text('at'), 3, 0]
     ]),
-    ...section(10, [...bodies, mapBody])
+    ...section(10, [...functions.map(({body}) => body), mapBody])
   ]);
-  return {bytes, imports: Object.fromEntries(imported.map(({name, apply}) => [name, apply]))};
+  if (place) place.end = bytes.length - mapBody.length;
+  return bytes;
 }
 
 function compileFunction(
-  {params, locals, body}: FunctionBody, wasmType: (type: ValueType) => number,
+  {params, locals, body}: FunctionBody,
   importIndex: (name: string, arity: number, apply: Imported['apply']) => number, functionIndex: (index: number) => number
 ): Code {
   // Three numbers of 64 bits, one of 32 and two integers for passing. The counters of repeat loops follow them.
@@ -248,7 +320,7 @@ function compileFunction(
 }
 
 /** Compiles now, so a page that forbids WebAssembly fails here and not in the middle of a task. */
-export function createWasmEngine(kernel: Kernel): RunRange {
+export function createWasmEngine(kernel: AnyKernel): RunRange {
   const {bytes, imports} = compileWasm(kernel);
   const {exports} = new WebAssembly.Instance(new WebAssembly.Module(bytes), {m: imports});
   const memory = exports.memory as WebAssembly.Memory;

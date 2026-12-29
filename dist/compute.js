@@ -165,6 +165,205 @@ var block_definitions_default = {
 			} }
 		},
 		{
+			"opcode": "startInto",
+			"blockType": "COMMAND",
+			"text": "start computing [FUNCTION] for [ITEMS] arguments [ARGS] on [ENGINE] into buffer [BUFFER] then call [THEN]",
+			"description": "Like the other start blocks, but keeps the results in a buffer, for up to 1,048,576 items. The items are a JSON array, `buffer [BUFFER]`, or a count, where every item is its own number from 0. The function to call afterwards gets the name of the buffer as `result`, or empty text after an error. The buffer changes only when the task is done.",
+			"arguments": {
+				"FUNCTION": {
+					"type": "STRING",
+					"defaultValue": "double"
+				},
+				"ITEMS": {
+					"type": "STRING",
+					"defaultValue": "1000"
+				},
+				"ARGS": {
+					"type": "STRING",
+					"defaultValue": "{}"
+				},
+				"ENGINE": {
+					"type": "STRING",
+					"defaultValue": "auto",
+					"menu": "engines"
+				},
+				"BUFFER": {
+					"type": "STRING",
+					"defaultValue": "results"
+				},
+				"THEN": {
+					"type": "STRING",
+					"defaultValue": "show result"
+				}
+			}
+		},
+		{
+			"opcode": "promiseInto",
+			"blockType": "REPORTER",
+			"text": "start computing [FUNCTION] for [ITEMS] arguments [ARGS] on [ENGINE] into buffer [BUFFER]",
+			"description": "Starts the same work and reports a promise for the name of the buffer, to use with the `await` blocks of Named Functions.",
+			"arguments": {
+				"FUNCTION": {
+					"type": "STRING",
+					"defaultValue": "double"
+				},
+				"ITEMS": {
+					"type": "STRING",
+					"defaultValue": "1000"
+				},
+				"ARGS": {
+					"type": "STRING",
+					"defaultValue": "{}"
+				},
+				"ENGINE": {
+					"type": "STRING",
+					"defaultValue": "auto",
+					"menu": "engines"
+				},
+				"BUFFER": {
+					"type": "STRING",
+					"defaultValue": "results"
+				}
+			}
+		},
+		{
+			"opcode": "setBuffer",
+			"blockType": "COMMAND",
+			"text": "set buffer [BUFFER] to [NUMBERS] as [TYPE]",
+			"description": "Fills a buffer with the numbers of a JSON array or a copy of another buffer. Every number has to fit into the type. Buffers are shared by all sprites and are not saved with the project.",
+			"arguments": {
+				"BUFFER": {
+					"type": "STRING",
+					"defaultValue": "numbers"
+				},
+				"NUMBERS": {
+					"type": "STRING",
+					"defaultValue": "[1,2,3]"
+				},
+				"TYPE": {
+					"type": "STRING",
+					"defaultValue": "f64",
+					"menu": "numberTypes"
+				}
+			}
+		},
+		{
+			"opcode": "buffer",
+			"blockType": "REPORTER",
+			"text": "buffer [BUFFER]",
+			"description": "Names a buffer as the items of a start block, so that its numbers never become text.",
+			"arguments": { "BUFFER": {
+				"type": "STRING",
+				"defaultValue": "numbers"
+			} }
+		},
+		{
+			"opcode": "bufferItem",
+			"blockType": "REPORTER",
+			"text": "number [INDEX] (from 0) of buffer [BUFFER]",
+			"description": "Reports one number, or true or false. Items are counted from 0, as in the functions. Empty text if there is none.",
+			"arguments": {
+				"INDEX": {
+					"type": "NUMBER",
+					"defaultValue": "0"
+				},
+				"BUFFER": {
+					"type": "STRING",
+					"defaultValue": "results"
+				}
+			}
+		},
+		{
+			"opcode": "bufferLength",
+			"blockType": "REPORTER",
+			"text": "length of buffer [BUFFER]",
+			"description": "Reports how many numbers a buffer has, 0 if there is no such buffer.",
+			"arguments": { "BUFFER": {
+				"type": "STRING",
+				"defaultValue": "results"
+			} }
+		},
+		{
+			"opcode": "replaceItem",
+			"blockType": "COMMAND",
+			"text": "replace number [INDEX] (from 0) of buffer [BUFFER] with [VALUE]",
+			"description": "Changes one number, converted to the type of the buffer. A task that already started does not see it.",
+			"arguments": {
+				"INDEX": {
+					"type": "NUMBER",
+					"defaultValue": "0"
+				},
+				"BUFFER": {
+					"type": "STRING",
+					"defaultValue": "numbers"
+				},
+				"VALUE": {
+					"type": "NUMBER",
+					"defaultValue": "1"
+				}
+			}
+		},
+		{
+			"opcode": "deleteBuffer",
+			"blockType": "COMMAND",
+			"text": "delete buffer [BUFFER]",
+			"description": "Frees the memory of a buffer.",
+			"arguments": { "BUFFER": {
+				"type": "STRING",
+				"defaultValue": "results"
+			} }
+		},
+		{
+			"opcode": "implement",
+			"blockType": "COMMAND",
+			"text": "implement function [FUNCTION] in [LANGUAGE] as [SOURCE]",
+			"description": "Gives a function a handwritten version: WAT for WebAssembly, WGSL for WebGPU. From then on it is used instead of the blocks by that engine, until the project is closed. Empty text removes it. After an error, which `last compute error` reports with its line, the engine refuses the function.",
+			"arguments": {
+				"FUNCTION": {
+					"type": "STRING",
+					"defaultValue": "double"
+				},
+				"LANGUAGE": {
+					"type": "STRING",
+					"defaultValue": "wat",
+					"menu": "languages"
+				},
+				"SOURCE": {
+					"type": "STRING",
+					"defaultValue": "(func (param $x f64) (result f64) (f64.mul (local.get $x) (f64.const 2)))"
+				}
+			}
+		},
+		{
+			"opcode": "compare",
+			"blockType": "REPORTER",
+			"text": "first difference between the blocks of [FUNCTION] and [ENGINE] for [ITEMS] arguments [ARGS] tolerance [TOLERANCE]",
+			"description": "Waits while the items are worked out twice: from the blocks in JavaScript, and with the engine, handwritten if there is such a version. Reports empty text if all results agree, otherwise JSON such as `{\"item\":3,\"blocks\":5,\"engine\":6}` or `{\"error\":\"…\"}`. The tolerance is relative for results larger than 1; use about 0.00001 for WebGPU with fractions.",
+			"arguments": {
+				"FUNCTION": {
+					"type": "STRING",
+					"defaultValue": "double"
+				},
+				"ITEMS": {
+					"type": "STRING",
+					"defaultValue": "1000"
+				},
+				"ARGS": {
+					"type": "STRING",
+					"defaultValue": "{}"
+				},
+				"ENGINE": {
+					"type": "STRING",
+					"defaultValue": "wasm",
+					"menu": "compared"
+				},
+				"TOLERANCE": {
+					"type": "NUMBER",
+					"defaultValue": "0"
+				}
+			}
+		},
+		{
 			"opcode": "convertNumber",
 			"blockType": "REPORTER",
 			"text": "convert [VALUE] to [TYPE]",
@@ -279,6 +478,26 @@ var block_definitions_default = {
 				"<<",
 				">>"
 			]
+		},
+		"languages": {
+			"acceptReporters": true,
+			"items": [{
+				"text": "WAT",
+				"value": "wat"
+			}, {
+				"text": "WGSL",
+				"value": "wgsl"
+			}]
+		},
+		"compared": {
+			"acceptReporters": true,
+			"items": [{
+				"text": "WebAssembly",
+				"value": "wasm"
+			}, {
+				"text": "WebGPU",
+				"value": "webgpu"
+			}]
 		}
 	}
 };
@@ -291,11 +510,6 @@ var ComputeError = class extends Error {
 		this.name = "ComputeError";
 	}
 };
-// src/function-port.ts
-/** The port of TurboWarp-Named-Functions, as far as this extension uses it. */
-var FUNCTION_CALLS_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/function-calls/v1");
-/** Names the opcode of the `call` blocks that have one input for each argument. */
-var CALL_BLOCKS_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/call-blocks/v1");
 // src/ir.ts
 var isInteger = (type) => type === "i32" || type === "u32";
 var MATH_FUNCTIONS = [
@@ -315,7 +529,8 @@ var MATH_FUNCTIONS = [
 	"e ^",
 	"10 ^"
 ];
-function typeOf(expression) {
+var isHandwritten = (program) => "language" in program;
+function typeOf$1(expression) {
 	switch (expression.op) {
 		case "param":
 		case "local":
@@ -331,11 +546,41 @@ function typeOf(expression) {
 		case "or":
 		case "not": return "bool";
 		case "outer": return "num";
-		case "checked": return typeOf(expression.value);
+		case "checked": return typeOf$1(expression.value);
 		default: return expression.type ?? "num";
 	}
 }
 // src/scratch-math.ts
+/** `mod` of the VM: the sign follows the divisor. */
+function scratchMod(left, right) {
+	const rest = left % right;
+	return rest / right < 0 ? rest + right : rest;
+}
+var degrees = (value) => Math.PI * value / 180;
+var tenDigits = (value) => Math.round(value * 1e10) / 1e10;
+/** The math blocks, with the formulas of the VM so that every engine reports the same digits. */
+var scratchMath = {
+	abs: Math.abs,
+	floor: Math.floor,
+	ceiling: Math.ceil,
+	sqrt: Math.sqrt,
+	round: Math.round,
+	sin: (value) => tenDigits(Math.sin(degrees(value))),
+	cos: (value) => tenDigits(Math.cos(degrees(value))),
+	tan: (value) => {
+		const angle = value % 360;
+		if (angle === 90 || angle === -270) return Infinity;
+		if (angle === -90 || angle === 270) return -Infinity;
+		return tenDigits(Math.tan(degrees(angle)));
+	},
+	asin: (value) => Math.asin(value) * 180 / Math.PI,
+	acos: (value) => Math.acos(value) * 180 / Math.PI,
+	atan: (value) => Math.atan(value) * 180 / Math.PI,
+	ln: Math.log,
+	log: (value) => Math.log(value) / Math.LN10,
+	"e ^": Math.exp,
+	"10 ^": (value) => Math.pow(10, value)
+};
 /** Brings a number into a type. The blocks and the JavaScript engine use the same, so they agree. */
 var fit = {
 	num: (value) => value,
@@ -353,6 +598,1329 @@ function bitOperation(name, type, left, right) {
 		case "right": return type === "i32" ? left >> right : left >>> right;
 	}
 }
+// src/buffers.ts
+/** Numbers in one buffer, and in all of them together. */
+var MAX_BUFFER = 1048576;
+var MAX_BUFFERED = 16 * MAX_BUFFER;
+var ARRAYS = {
+	num: Float64Array,
+	f32: Float32Array,
+	i32: Int32Array,
+	u32: Uint32Array,
+	bool: Uint8Array
+};
+/** Numbers kept by name, outside the lists of the project, so that many of them never become text. */
+var Buffers = class {
+	constructor() {
+		this.all = /* @__PURE__ */ new Map();
+	}
+	get(name) {
+		return this.all.get(name);
+	}
+	/** Copies the numbers, which have to fit into the type. */
+	set(name, type, numbers) {
+		if (numbers.length > 1048576) throw new ComputeError("LIMIT", `${numbers.length} numbers are more than the ${MAX_BUFFER} a buffer can take.`);
+		let others = 0;
+		for (const [other, { numbers: { length } }] of this.all) if (other !== name) others += length;
+		if (others + numbers.length > 16777216) throw new ComputeError("LIMIT", `All buffers together can take ${MAX_BUFFERED} numbers. Delete some of them.`);
+		this.all.set(name, {
+			type,
+			numbers: ARRAYS[type].from(numbers)
+		});
+	}
+	/** Counted from 0. Empty text where there is nothing, as for a list. */
+	item(name, index) {
+		const buffer = this.all.get(name);
+		const value = buffer?.numbers[index];
+		if (value === void 0) return "";
+		return buffer.type === "bool" ? value === 1 : value;
+	}
+	replace(name, index, value) {
+		const buffer = this.all.get(name);
+		if (buffer?.numbers[index] === void 0) return;
+		const { type, numbers } = buffer;
+		const fitting = type === "bool" ? Number(value !== 0) : fit[type](value);
+		if (!isInteger(type) && !Number.isFinite(fitting)) throw new ComputeError("INVALID_INPUT", `${value} does not fit into the buffer ${name}.`);
+		numbers[index] = fitting;
+	}
+	delete(name) {
+		this.all.delete(name);
+	}
+	clear() {
+		this.all.clear();
+	}
+};
+// src/wat.ts
+/**
+* Assembles handwritten functions in the WebAssembly text format. Only functions of numbers are taken: no
+* import, memory, table or global, so what they give depends on their arguments alone.
+*/
+var TYPE_CODES = {
+	i32: 127,
+	i64: 126,
+	f32: 125,
+	f64: 124
+};
+/** A number without a type has 64 bits. */
+var WAT_TYPES = {
+	num: "f64",
+	f32: "f32",
+	i32: "i32",
+	u32: "i32",
+	bool: "i32"
+};
+var signatureText = (params, result) => `(${params.join(", ")}) -> ${result || "nothing"}`;
+var isList = (item) => item !== void 0 && "items" in item;
+function compileError(message, line) {
+	return new ComputeError("COMPILE", line === void 0 ? message : `Line ${line}: ${message}`, line === void 0 ? {} : { line });
+}
+/** Opcodes in the order of their numbers. */
+var OPCODES = /* @__PURE__ */ new Map();
+function number(first, prefix, names) {
+	names.split(" ").forEach((name, index) => OPCODES.set(prefix + name, [first + index]));
+}
+for (const [type, tests, work] of [[
+	"i32",
+	69,
+	103
+], [
+	"i64",
+	80,
+	121
+]]) {
+	number(tests, `${type}.`, "eqz eq ne lt_s lt_u gt_s gt_u le_s le_u ge_s ge_u");
+	number(work, `${type}.`, "clz ctz popcnt add sub mul div_s div_u rem_s rem_u and or xor shl shr_s shr_u rotl rotr");
+}
+for (const [type, tests, work] of [[
+	"f32",
+	91,
+	139
+], [
+	"f64",
+	97,
+	153
+]]) {
+	number(tests, `${type}.`, "eq ne lt gt le ge");
+	number(work, `${type}.`, "abs neg ceil floor trunc nearest sqrt add sub mul div min max copysign");
+}
+number(167, "", "i32.wrap_i64 i32.trunc_f32_s i32.trunc_f32_u i32.trunc_f64_s i32.trunc_f64_u i64.extend_i32_s i64.extend_i32_u i64.trunc_f32_s i64.trunc_f32_u i64.trunc_f64_s i64.trunc_f64_u f32.convert_i32_s f32.convert_i32_u f32.convert_i64_s f32.convert_i64_u f32.demote_f64 f64.convert_i32_s f64.convert_i32_u f64.convert_i64_s f64.convert_i64_u f64.promote_f32 i32.reinterpret_f32 i64.reinterpret_f64 f32.reinterpret_i32 f64.reinterpret_i64 i32.extend8_s i32.extend16_s i64.extend8_s i64.extend16_s i64.extend32_s");
+["i32", "i64"].forEach((to, high) => [
+	"f32_s",
+	"f32_u",
+	"f64_s",
+	"f64_u"
+].forEach((from, low) => OPCODES.set(`${to}.trunc_sat_${from}`, [252, high * 4 + low])));
+for (const [name, code] of [
+	["unreachable", 0],
+	["nop", 1],
+	["return", 15],
+	["drop", 26],
+	["select", 27]
+]) OPCODES.set(name, [code]);
+var WITH_INDEX = {
+	br: 12,
+	br_if: 13,
+	call: 16,
+	"local.get": 32,
+	"local.set": 33,
+	"local.tee": 34
+};
+var BLOCKS = {
+	block: 2,
+	loop: 3,
+	if: 4
+};
+var ELSE$1 = 5;
+var END$1 = 11;
+var VOID$1 = 64;
+var BR_TABLE = 14;
+var MAX_DEPTH$1 = 500;
+function assembleWat(source) {
+	let items = parse$1(source);
+	const [first] = items;
+	if (items.length === 1 && isList(first) && textOf(first.items[0]) === "module") items = first.items.slice(1);
+	const functions = items.map((item) => {
+		if (!isList(item) || textOf(item.items[0]) !== "func") throw compileError(`Only (func …) can stand here, not ${isList(item) ? textOf(item.items[0]) ?? "(" : item.text}.`, item.line);
+		return declare(item);
+	});
+	const names = nameIndex(functions.map(({ made }) => made), "function");
+	for (const { made, body, locals } of functions) new Assembler(made, locals, names).run(body);
+	return functions.map(({ made }) => made);
+}
+function parse$1(source) {
+	const top = [];
+	const open = [];
+	let line = 1;
+	const token = /\(;|;;[^\n]*|[()]|"(?:[^"\\\n]|\\.)*"|\n|[^\S\n]+|[^\s()";]+|./gu;
+	for (let match = token.exec(source); match; match = token.exec(source)) {
+		const [text] = match;
+		if (text === "\n") line++;
+		else if (text === "(;") {
+			const start = line;
+			let depth = 1;
+			while (depth > 0) {
+				const next = /\(;|;\)|\n/gu;
+				next.lastIndex = token.lastIndex;
+				const found = next.exec(source);
+				if (!found) throw compileError("This comment has no end.", start);
+				if (found[0] === "\n") line++;
+				else depth += found[0] === "(;" ? 1 : -1;
+				token.lastIndex = next.lastIndex;
+			}
+		} else if (text === "(") {
+			const list = {
+				items: [],
+				line
+			};
+			(open.at(-1)?.items ?? top).push(list);
+			open.push(list);
+			if (open.length > MAX_DEPTH$1) throw compileError("The brackets are nested too deeply.", line);
+		} else if (text === ")") {
+			if (!open.pop()) throw compileError("This ) has no (.", line);
+		} else if (!/^(?:\s|;;)/u.test(text)) (open.at(-1)?.items ?? top).push({
+			text,
+			line
+		});
+	}
+	const left = open.at(-1);
+	if (left) throw compileError("This ( has no ).", left.line);
+	return top;
+}
+var textOf = (item) => item && "text" in item ? item.text : void 0;
+function typeOf(item) {
+	const text = textOf(item);
+	if (text !== void 0 && Object.hasOwn(TYPE_CODES, text)) return text;
+	throw compileError(`A type must be i32, i64, f32 or f64, not ${text ?? "("}.`, item.line);
+}
+function nameIndex(all, what) {
+	const names = /* @__PURE__ */ new Map();
+	all.forEach(({ name, line }, index) => {
+		if (name === void 0) return;
+		if (names.has(name)) throw compileError(`There are two of the ${what} ${name}.`, line);
+		names.set(name, index);
+	});
+	return names;
+}
+function declare({ items, line }) {
+	const rest = items.slice(1);
+	const made = {
+		name: void 0,
+		line,
+		params: [],
+		results: [],
+		locals: [],
+		code: [],
+		lines: []
+	};
+	if (textOf(rest[0])?.startsWith("$")) made.name = textOf(rest.shift());
+	const names = [];
+	const order = [
+		"export",
+		"param",
+		"result",
+		"local"
+	];
+	let reached = 0;
+	for (; isList(rest[0]); rest.shift()) {
+		const [head, ...parts] = rest[0].items;
+		const at = order.indexOf(textOf(head) ?? "");
+		if (at < 0) break;
+		if (at < reached) throw compileError(`(${order[at]} …) must come before (${order[reached]} …).`, rest[0].line);
+		reached = at;
+		if (at === 0) continue;
+		const name = at !== 2 && textOf(parts[0])?.startsWith("$") ? textOf(parts.shift()) : void 0;
+		if (name !== void 0 && parts.length !== 1) throw compileError(`${name} needs one type.`, rest[0].line);
+		const types = parts.map(typeOf);
+		(at === 1 ? made.params : at === 2 ? made.results : made.locals).push(...types);
+		if (at !== 2) names.push(...types.map(() => ({
+			name,
+			line: rest[0].line
+		})));
+	}
+	return {
+		made,
+		body: rest,
+		locals: nameIndex(names, "local variable")
+	};
+}
+var Assembler = class {
+	constructor(made, locals, functions) {
+		this.made = made;
+		this.locals = locals;
+		this.functions = functions;
+		this.labels = [];
+		this.items = [];
+		this.at = 0;
+	}
+	run(body) {
+		this.sequence(body, this.made.line);
+	}
+	emit(line, ...code) {
+		this.made.lines.push({
+			at: this.made.code.length,
+			line
+		});
+		for (const byte of code) this.made.code.push(byte);
+	}
+	/** A row of instructions, folded or flat. Flat blocks have to end within the row. */
+	sequence(items, line) {
+		const outer = [this.items, this.at];
+		[this.items, this.at] = [items, 0];
+		const open = [];
+		while (this.at < items.length) {
+			const item = items[this.at++];
+			if (isList(item)) {
+				this.folded(item);
+				continue;
+			}
+			const { text } = item;
+			if (Object.hasOwn(BLOCKS, text)) {
+				this.begin(item);
+				open.push({
+					line: item.line,
+					canElse: text === "if"
+				});
+			} else if (text === "else" || text === "end") {
+				const block = open.at(-1);
+				if (!block || text === "else" && !block.canElse) throw compileError(`This ${text} belongs to no block.`, item.line);
+				if (textOf(items[this.at])?.startsWith("$") && textOf(items[this.at++]) !== this.labels.at(-1)) throw compileError(`This ${text} names another block.`, item.line);
+				if (text === "else") {
+					block.canElse = false;
+					this.emit(item.line, ELSE$1);
+				} else {
+					open.pop();
+					this.finish(item.line);
+				}
+			} else this.plain(item, []);
+		}
+		const left = open.at(-1);
+		if (left) throw compileError("This block has no end.", left.line ?? line);
+		[this.items, this.at] = outer;
+	}
+	begin(head) {
+		this.labels.push(textOf(this.items[this.at])?.startsWith("$") ? textOf(this.items[this.at++]) : void 0);
+		let type = VOID$1;
+		const next = this.items[this.at];
+		if (isList(next) && textOf(next.items[0]) === "result") {
+			if (next.items.length !== 2) throw compileError("A block has one result at most.", next.line);
+			type = TYPE_CODES[typeOf(next.items[1])];
+			this.at++;
+		}
+		this.emit(head.line, BLOCKS[head.text], type);
+	}
+	finish(line) {
+		this.labels.pop();
+		this.emit(line, END$1);
+	}
+	folded(list) {
+		const [head, ...rest] = list.items;
+		if (!head || isList(head)) throw compileError("An instruction must stand after (.", list.line);
+		if (!Object.hasOwn(BLOCKS, head.text)) {
+			const operands = rest.filter(isList);
+			const from = rest.findIndex(isList);
+			if (from >= 0 && rest.slice(from).some((item) => !isList(item))) throw compileError(`What ${head.text} works on must be in brackets.`, list.line);
+			this.plain(head, operands, rest.filter((item) => !isList(item)));
+			return;
+		}
+		const outer = [this.items, this.at];
+		[this.items, this.at] = [rest, 0];
+		if (head.text !== "if") {
+			this.begin(head);
+			this.sequence(rest.slice(this.at), list.line);
+		} else {
+			const isPart = (item, name) => isList(item) && textOf(item.items[0]) === name;
+			const then = rest.findIndex((item) => isPart(item, "then"));
+			if (then < 0) throw compileError("This if has no (then …).", list.line);
+			const label = textOf(rest[0])?.startsWith("$") ? 1 : 0;
+			const start = label + (rest[label] && isPart(rest[label], "result") ? 1 : 0);
+			this.sequence(rest.slice(start, then), list.line);
+			this.begin(head);
+			const otherwise = rest[then + 1];
+			if (rest.length > then + 2 || otherwise && !isPart(otherwise, "else")) throw compileError("After (then …) there can only be one (else …).", list.line);
+			this.sequence(rest[then].items.slice(1), list.line);
+			if (otherwise) {
+				this.emit(otherwise.line, ELSE$1);
+				this.sequence(otherwise.items.slice(1), otherwise.line);
+			}
+		}
+		this.finish(list.line);
+		[this.items, this.at] = outer;
+	}
+	/** One instruction. What follows it is given when it is folded, and otherwise read from the row. */
+	plain({ text, line }, operands, given) {
+		const next = () => {
+			const item = given ? given.shift() : this.items[this.at++];
+			if (!item || isList(item)) throw compileError(`Something is missing after ${text}.`, line);
+			return item;
+		};
+		let code;
+		const simple = OPCODES.get(text);
+		if (simple) code = simple;
+		else if (Object.hasOwn(WITH_INDEX, text)) code = [WITH_INDEX[text], ...unsigned(this.index(text, next()))];
+		else if (text === "br_table") {
+			const isTarget = (item) => /^(?:\$|\d)/u.test(textOf(item) ?? "");
+			const targets = [this.index("br", next())];
+			while (isTarget(given ? given[0] : this.items[this.at])) targets.push(this.index("br", next()));
+			code = [
+				BR_TABLE,
+				...unsigned(targets.length - 1),
+				...targets.flatMap(unsigned)
+			];
+		} else if (/^[if](?:32|64)\.const$/u.test(text)) code = constant(text.slice(0, 3), next());
+		else throw compileError(`${text} cannot be used here.`, line);
+		if (given?.length) throw compileError(`${given[0].text} cannot stand after ${text}.`, line);
+		for (const operand of operands) this.folded(operand);
+		this.emit(line, ...code);
+	}
+	index(instruction, { text, line }) {
+		if (/^\d+$/u.test(text)) return Number(text) >>> 0;
+		const found = instruction === "call" ? this.functions.get(text) : instruction.startsWith("local") ? this.locals.get(text) : this.labels.includes(text) ? this.labels.length - 1 - this.labels.lastIndexOf(text) : void 0;
+		if (found === void 0) throw compileError(`There is no ${text} here.`, line);
+		return found;
+	}
+};
+function constant(type, { text, line }) {
+	const plain = text.replace(/(?<=[\da-f])_(?=[\da-f])/giu, "");
+	const wrong = () => compileError(`${text} is not a number of the type ${type}.`, line);
+	if (type === "i32" || type === "i64") {
+		const match = /^([+-]?)(\d+|0x[\da-f]+)$/iu.exec(plain);
+		if (!match) throw wrong();
+		const bits = type === "i32" ? 32 : 64;
+		const value = BigInt(match[2]) * (match[1] === "-" ? -1n : 1n);
+		if (value < -(1n << BigInt(bits - 1)) || value >= 1n << BigInt(bits)) throw wrong();
+		return [type === "i32" ? 65 : 66, ...signed(BigInt.asIntN(bits, value))];
+	}
+	const special = /^([+-]?)(inf|nan)$/u.exec(plain);
+	if (!special && !/^[+-]?(?:\d+\.?\d*(?:e[+-]?\d+)?|0x[\da-f]+)$/iu.test(plain)) throw wrong();
+	const size = special ? special[2] === "inf" ? Infinity : NaN : Number(plain.replace(/^[+-]/u, ""));
+	const value = plain.startsWith("-") ? -size : size;
+	const bytes = type === "f32" ? new Uint8Array(Float32Array.of(value).buffer) : new Uint8Array(Float64Array.of(value).buffer);
+	if (!special && !Number.isFinite(type === "f32" ? Math.fround(value) : value)) throw wrong();
+	return [type === "f32" ? 67 : 68, ...bytes];
+}
+function unsigned(value) {
+	const bytes = [];
+	do {
+		const low = value & 127;
+		value >>>= 7;
+		bytes.push(value ? low | 128 : low);
+	} while (value);
+	return bytes;
+}
+function signed(value) {
+	const bytes = [];
+	for (;;) {
+		const low = Number(value & 127n);
+		value >>= 7n;
+		if (value === (low & 64 ? -1n : 0n)) return [...bytes, low];
+		bytes.push(low | 128);
+	}
+}
+// src/engine-wasm.ts
+var F64 = 124;
+var F32 = 125;
+var I32 = 127;
+var VOID = 64;
+var GET = 32;
+var SET = 33;
+var TEE = 34;
+var CALL = 16;
+var END = 11;
+var RETURN = 15;
+var UNREACHABLE = 0;
+var BLOCK = 2;
+var LOOP = 3;
+var IF = 4;
+var ELSE = 5;
+var BR = 12;
+var BR_IF = 13;
+var SELECT = 27;
+var I32_CONST = 65;
+var I32_EQZ = 69;
+var I32_GE = 78;
+var I32_ADD = 106;
+var I32_AND = 113;
+var I32_OR = 114;
+var F64_EQ = 97;
+var F64_NE = 98;
+var F64_LT = 99;
+var F64_GT = 100;
+var F64_GE = 102;
+var F64_ADD = 160;
+var F64_SUB = 161;
+var F64_COPYSIGN = 166;
+var F64_OF_I32 = 183;
+var NATIVE = {
+	abs: 153,
+	ceiling: 155,
+	floor: 156,
+	sqrt: 159
+};
+var ARITHMETIC$1 = {
+	add: F64_ADD,
+	subtract: F64_SUB,
+	multiply: 162,
+	divide: 163
+};
+var COMPARISON$1 = {
+	lt: F64_LT,
+	gt: F64_GT,
+	equals: F64_EQ
+};
+var PROMOTE = 187;
+var DEMOTE = 182;
+var F32_EQ = 91;
+var F32_NE = 92;
+var NATIVE32 = {
+	abs: 139,
+	ceiling: 141,
+	floor: 142,
+	sqrt: 145
+};
+var ARITHMETIC32 = {
+	add: 146,
+	subtract: 147,
+	multiply: 148,
+	divide: 149
+};
+var I32_NE = 71;
+var I32_LT = 72;
+var I32_SUB = 107;
+var I32_XOR = 115;
+var I32_REM = 111;
+var U32_REM = 112;
+var INTEGER = {
+	add: I32_ADD,
+	subtract: I32_SUB,
+	multiply: 108
+};
+var INTEGER_COMPARISON = {
+	i32: {
+		lt: I32_LT,
+		gt: 74,
+		equals: 70
+	},
+	u32: {
+		lt: 73,
+		gt: 75,
+		equals: 70
+	}
+};
+var BITS$1 = {
+	and: I32_AND,
+	or: I32_OR,
+	xor: I32_XOR,
+	left: 116
+};
+var F64_ABS = 153;
+var I32_OF_F64 = 170;
+var U32_OF_F64 = 171;
+/** From a type to f64. A boolean is 1 or 0. */
+var TO_F64 = {
+	num: [],
+	f32: [PROMOTE],
+	i32: [F64_OF_I32],
+	u32: [184],
+	bool: [F64_OF_I32]
+};
+/** Only for values that are known to fit. */
+var OF_F64 = {
+	num: [],
+	f32: [DEMOTE],
+	i32: [I32_OF_F64],
+	u32: [U32_OF_F64],
+	bool: [I32_OF_F64]
+};
+function compileWasm(kernel) {
+	const { program, bindings } = kernel;
+	if (isHandwritten(program)) return compileHandwritten({
+		program,
+		bindings
+	});
+	const imported = [];
+	const importIndex = (name, arity, apply) => {
+		const found = imported.findIndex((entry) => entry.name === name);
+		return found >= 0 ? found : imported.push({
+			name,
+			arity,
+			apply
+		}) - 1;
+	};
+	const functions = [...program.functions, program];
+	const compileAll = () => functions.map((body) => ({
+		params: body.params.map(({ type }) => wasmType(type)),
+		results: [wasmType(body.result)],
+		body: compileFunction(body, importIndex, (index) => imported.length + index)
+	}));
+	compileAll();
+	return {
+		bytes: assemble(kernel, compileAll(), imported, functions.length - 1, program.outer),
+		imports: Object.fromEntries(imported.map(({ name, apply }) => [name, apply]))
+	};
+}
+function compileHandwritten({ program, bindings }) {
+	const functions = assembleWat(program.source);
+	const at = functions.length === 1 ? 0 : functions.findIndex(({ name }) => name === "$kernel");
+	if (at < 0) throw compileError(functions.length ? "One of the functions must have the name $kernel." : "There is no function.");
+	const { params, results, line } = functions[at];
+	const found = signatureText(params, results.join(" "));
+	const expected = signatureText(program.params.map(({ type }) => WAT_TYPES[type]), WAT_TYPES[program.result]);
+	if (found !== expected) throw compileError(`The function is ${found}, but its definition needs ${expected}.`, line);
+	const compiled = functions.map((made) => ({
+		params: made.params.map((type) => TYPE_CODES[type]),
+		results: made.results.map((type) => TYPE_CODES[type]),
+		body: functionBody(made.locals.map((type) => TYPE_CODES[type]), made.code)
+	}));
+	const map = { end: 0 };
+	return {
+		bytes: assemble({
+			program,
+			bindings
+		}, compiled, [], at, 0, map),
+		imports: {},
+		lineAt(offset) {
+			let end = map.end;
+			for (let index = functions.length - 1; index >= 0; index--) {
+				const start = end - compiled[index].body.length;
+				const { code, lines, line: first } = functions[index];
+				if (offset >= start) return lines.filter(({ at: from }) => end - 1 - code.length + from <= offset).at(-1)?.line ?? first;
+				end = start;
+			}
+		}
+	};
+}
+/** Checks the source of a handwritten function without running it. */
+function checkWat(program) {
+	const { bytes, lineAt } = compileWasm({
+		program,
+		bindings: program.params.map((_, arg) => ({ arg }))
+	});
+	if (WebAssembly.validate(bytes)) return;
+	let message = "The function is not valid WebAssembly.";
+	try {
+		new WebAssembly.Module(bytes);
+	} catch (error) {
+		message = String(error.message);
+	}
+	const offset = /@\+(\d+)/u.exec(message)?.[1];
+	throw compileError(message.replace(/^.*?failed: /u, "").replace(/ @\+\d+$/u, ""), offset === void 0 ? void 0 : lineAt?.(Number(offset)));
+}
+var wasmType = (type) => type === "num" ? F64 : type === "f32" ? F32 : I32;
+/** Puts `map` after the functions. The end of the last function is noted in `place`. */
+function assemble({ program: { params, result }, bindings }, functions, imported, kernel, outerCount, place) {
+	const argCount = bindings.reduce((most, binding) => typeof binding === "object" ? Math.max(most, binding.arg + 1) : most, 0);
+	const at = 4 + argCount + outerCount;
+	const outer = Array.from({ length: outerCount }, (_, index) => index);
+	const position = [
+		GET,
+		1,
+		GET,
+		...u32(at),
+		F64_OF_I32,
+		F64_ADD
+	];
+	const pass = bindings.flatMap((binding, index) => {
+		return [...binding === "index" ? position : binding === "item" ? [
+			GET,
+			2,
+			43,
+			3,
+			0
+		] : [GET, ...u32(4 + binding.arg)], ...OF_F64[params[index].type]];
+	});
+	const advance = (local, by) => [
+		GET,
+		...u32(local),
+		I32_CONST,
+		by,
+		I32_ADD,
+		SET,
+		...u32(local)
+	];
+	const checked = !place || !["num", "f32"].includes(result) ? [] : [
+		TEE,
+		...u32(at + 1),
+		GET,
+		...u32(at + 1),
+		F64_SUB,
+		...f64(0),
+		F64_NE,
+		IF,
+		VOID,
+		UNREACHABLE,
+		END,
+		GET,
+		...u32(at + 1)
+	];
+	const mapBody = functionBody([I32, F64], [
+		...outer.flatMap((index) => [
+			GET,
+			...u32(4 + argCount + index),
+			36,
+			...u32(1 + index)
+		]),
+		BLOCK,
+		VOID,
+		LOOP,
+		VOID,
+		GET,
+		...u32(at),
+		GET,
+		0,
+		I32_GE,
+		BR_IF,
+		1,
+		GET,
+		...u32(at),
+		36,
+		0,
+		GET,
+		3,
+		...pass,
+		CALL,
+		...u32(imported.length + kernel),
+		...TO_F64[result],
+		...checked,
+		57,
+		3,
+		0,
+		...advance(2, 8),
+		...advance(3, 8),
+		...advance(at, 1),
+		BR,
+		0,
+		END,
+		END
+	]);
+	const types = [
+		functionType([F64], [F64]),
+		functionType([F64, F64], [F64]),
+		...functions.map((made) => functionType(made.params, made.results)),
+		functionType([
+			I32,
+			F64,
+			I32,
+			I32,
+			...Array(argCount + outerCount).fill(F64)
+		], [])
+	];
+	const bytes = new Uint8Array([
+		0,
+		97,
+		115,
+		109,
+		1,
+		0,
+		0,
+		0,
+		...section(1, types),
+		...section(2, imported.map(({ name, arity }) => [
+			...text("m"),
+			...text(name),
+			0,
+			arity - 1
+		])),
+		...section(3, [...functions, "map"].map((_, index) => u32(2 + index))),
+		...section(5, [[0, 1]]),
+		...section(6, [[
+			I32,
+			1,
+			I32_CONST,
+			0,
+			END
+		], ...outer.map(() => [
+			F64,
+			1,
+			...f64(0),
+			END
+		])]),
+		...section(7, [
+			[
+				...text("map"),
+				0,
+				...u32(imported.length + functions.length)
+			],
+			[
+				...text("memory"),
+				2,
+				0
+			],
+			[
+				...text("at"),
+				3,
+				0
+			]
+		]),
+		...section(10, [...functions.map(({ body }) => body), mapBody])
+	]);
+	if (place) place.end = bytes.length - mapBody.length;
+	return bytes;
+}
+function compileFunction({ params, locals, body }, importIndex, functionIndex) {
+	const firstLocal = params.length;
+	const x = firstLocal + locals.length, y = x + 1, z = x + 2, single = x + 3, m = x + 4, n = x + 5;
+	let counters = 0;
+	/** The value, or a stop. x - x is 0 for every finite number and nothing else. */
+	const finite = (node) => {
+		const value = expression(node);
+		if (typeOf$1(node) === "f32") return [
+			...value,
+			TEE,
+			...u32(single),
+			GET,
+			...u32(single),
+			ARITHMETIC32.subtract,
+			...f32(0),
+			F32_NE,
+			IF,
+			VOID,
+			UNREACHABLE,
+			END,
+			GET,
+			...u32(single)
+		];
+		if (typeOf$1(node) !== "num") return value;
+		return [
+			...value,
+			TEE,
+			...u32(x),
+			GET,
+			...u32(x),
+			F64_SUB,
+			...f64(0),
+			F64_NE,
+			IF,
+			VOID,
+			UNREACHABLE,
+			END,
+			GET,
+			...u32(x)
+		];
+	};
+	/** The value, or 0 for one that is not a number. */
+	const usable = (value) => {
+		const code = expression(value);
+		if (alwaysNumber(value)) return code;
+		if (typeOf$1(value) === "f32") return [
+			...code,
+			SET,
+			...u32(single),
+			GET,
+			...u32(single),
+			...f32(0),
+			GET,
+			...u32(single),
+			GET,
+			...u32(single),
+			F32_EQ,
+			SELECT
+		];
+		return [
+			...code,
+			SET,
+			...u32(x),
+			GET,
+			...u32(x),
+			...f64(0),
+			GET,
+			...u32(x),
+			GET,
+			...u32(x),
+			F64_EQ,
+			SELECT
+		];
+	};
+	/** The same as f64, for what has no form of its own for 32 bits. */
+	const wide = (value) => [...usable(value), ...TO_F64[typeOf$1(value)]];
+	function expression(node) {
+		switch (node.op) {
+			case "const": return node.type === "f32" ? f32(node.value) : node.type === "i32" || node.type === "u32" ? i32(node.value) : f64(node.value);
+			case "true": return [I32_CONST, 1];
+			case "false": return [I32_CONST, 0];
+			case "param": return [GET, ...u32(node.index)];
+			case "local": return [GET, ...u32(firstLocal + node.index)];
+			case "number": return [...expression(node.value), ...isInteger(typeOf$1(node)) ? [] : [F64_OF_I32, ...OF_F64[typeOf$1(node)]]];
+			case "convert": return convert(node.value, node.type);
+			case "outer": return [35, ...u32(1 + node.index)];
+			case "checked": return [...finite(node.value), ...!node.whole ? [] : typeOf$1(node) === "f32" ? [
+				NATIVE32.floor,
+				GET,
+				...u32(single),
+				F32_NE,
+				IF,
+				VOID,
+				UNREACHABLE,
+				END,
+				GET,
+				...u32(single)
+			] : [
+				NATIVE.floor,
+				GET,
+				...u32(x),
+				F64_NE,
+				IF,
+				VOID,
+				UNREACHABLE,
+				END,
+				GET,
+				...u32(x)
+			]];
+			case "call": return [
+				...node.args.flatMap(expression),
+				CALL,
+				...u32(functionIndex(node.index))
+			];
+			case "not": return [...expression(node.value), I32_EQZ];
+			case "and": return [
+				...expression(node.left),
+				...expression(node.right),
+				I32_AND
+			];
+			case "or": return [
+				...expression(node.left),
+				...expression(node.right),
+				I32_OR
+			];
+			case "add":
+			case "subtract":
+			case "multiply":
+			case "divide": return [
+				...usable(node.left),
+				...usable(node.right),
+				isInteger(typeOf$1(node)) && node.op !== "divide" ? INTEGER[node.op] : typeOf$1(node) === "f32" ? ARITHMETIC32[node.op] : ARITHMETIC$1[node.op]
+			];
+			case "mod": {
+				const type = typeOf$1(node);
+				if (type === "u32") return [
+					...expression(node.left),
+					...expression(node.right),
+					U32_REM
+				];
+				if (type === "i32") return [
+					...expression(node.left),
+					...expression(node.right),
+					TEE,
+					...u32(m),
+					I32_REM,
+					TEE,
+					...u32(n),
+					GET,
+					...u32(m),
+					I32_ADD,
+					GET,
+					...u32(n),
+					GET,
+					...u32(n),
+					I32_CONST,
+					0,
+					I32_NE,
+					GET,
+					...u32(n),
+					GET,
+					...u32(m),
+					I32_XOR,
+					I32_CONST,
+					0,
+					I32_LT,
+					I32_AND,
+					SELECT
+				];
+				return [
+					...wide(node.left),
+					...wide(node.right),
+					CALL,
+					...u32(importIndex("mod", 2, scratchMod)),
+					...OF_F64[type]
+				];
+			}
+			case "bits": return [
+				...expression(node.left),
+				...expression(node.right),
+				node.name === "right" ? node.type === "i32" ? 117 : 118 : BITS$1[node.name]
+			];
+			case "math": {
+				const type = typeOf$1(node);
+				if (isInteger(type)) return [
+					I32_CONST,
+					0,
+					...expression(node.value),
+					TEE,
+					...u32(n),
+					I32_SUB,
+					GET,
+					...u32(n),
+					GET,
+					...u32(n),
+					I32_CONST,
+					0,
+					I32_LT,
+					SELECT
+				];
+				const native = (type === "f32" ? NATIVE32 : NATIVE)[node.name];
+				if (native !== void 0) return [...usable(node.value), native];
+				if (node.name === "round") return [
+					...wide(node.value),
+					TEE,
+					...u32(y),
+					NATIVE.floor,
+					TEE,
+					...u32(z),
+					...f64(1),
+					F64_ADD,
+					GET,
+					...u32(z),
+					GET,
+					...u32(y),
+					GET,
+					...u32(z),
+					F64_SUB,
+					...f64(.5),
+					F64_GE,
+					SELECT,
+					GET,
+					...u32(y),
+					F64_COPYSIGN,
+					...OF_F64[type]
+				];
+				return [
+					...wide(node.value),
+					CALL,
+					...u32(importIndex(node.name, 1, scratchMath[node.name])),
+					...OF_F64[type]
+				];
+			}
+			case "lt":
+			case "gt":
+			case "equals": {
+				const type = typeOf$1(node.left);
+				if (isInteger(type)) return [
+					...expression(node.left),
+					...expression(node.right),
+					INTEGER_COMPARISON[type][node.op]
+				];
+				const code = [
+					...expression(node.left),
+					...TO_F64[type],
+					...expression(node.right),
+					...TO_F64[type]
+				];
+				if (alwaysNumber(node.left) && alwaysNumber(node.right)) return [...code, COMPARISON$1[node.op]];
+				return [
+					...code,
+					SET,
+					...u32(y),
+					SET,
+					...u32(x),
+					GET,
+					...u32(x),
+					GET,
+					...u32(x),
+					F64_NE,
+					GET,
+					...u32(y),
+					GET,
+					...u32(y),
+					F64_NE,
+					I32_OR,
+					IF,
+					VOID,
+					UNREACHABLE,
+					END,
+					GET,
+					...u32(x),
+					GET,
+					...u32(y),
+					COMPARISON$1[node.op]
+				];
+			}
+		}
+	}
+	function convert(value, type) {
+		const from = typeOf$1(value);
+		if (isInteger(type)) {
+			if (isInteger(from)) return expression(value);
+			return [
+				...expression(value),
+				...TO_F64[from],
+				TEE,
+				...u32(x),
+				F64_ABS,
+				...f64(2 ** 31),
+				F64_LT,
+				IF,
+				I32,
+				GET,
+				...u32(x),
+				I32_OF_F64,
+				ELSE,
+				GET,
+				...u32(x),
+				CALL,
+				...u32(importIndex("i32", 1, fit.i32)),
+				I32_OF_F64,
+				END
+			];
+		}
+		return from === type ? expression(value) : [
+			...expression(value),
+			...TO_F64[from],
+			...OF_F64[type]
+		];
+	}
+	const stack = (statements) => statements.flatMap(statement);
+	function statement(node) {
+		switch (node.op) {
+			case "set": return [
+				...expression(node.value),
+				SET,
+				...u32(firstLocal + node.index)
+			];
+			case "if": return [
+				...expression(node.condition),
+				IF,
+				VOID,
+				...stack(node.then),
+				...node.otherwise.length ? [ELSE, ...stack(node.otherwise)] : [],
+				END
+			];
+			case "until": return [
+				BLOCK,
+				VOID,
+				LOOP,
+				VOID,
+				...expression(node.condition),
+				BR_IF,
+				1,
+				...stack(node.body),
+				BR,
+				0,
+				END,
+				END
+			];
+			case "repeat": {
+				const left = n + 1 + counters++;
+				return [
+					...usable(node.times),
+					SET,
+					...u32(left),
+					BLOCK,
+					VOID,
+					LOOP,
+					VOID,
+					GET,
+					...u32(left),
+					...f64(.5),
+					F64_GE,
+					I32_EQZ,
+					BR_IF,
+					1,
+					...stack(node.body),
+					GET,
+					...u32(left),
+					...f64(1),
+					F64_SUB,
+					SET,
+					...u32(left),
+					BR,
+					0,
+					END,
+					END
+				];
+			}
+			case "return": return [...finite(node.value), RETURN];
+		}
+	}
+	const code = stack(body);
+	return functionBody([
+		...locals.map(wasmType),
+		F64,
+		F64,
+		F64,
+		F32,
+		I32,
+		I32,
+		...Array(counters).fill(F64)
+	], [...code, UNREACHABLE]);
+}
+/** Whether a value is a number for sure, so that no check is needed. Input is checked before a task starts. */
+function alwaysNumber(value) {
+	if ([
+		"const",
+		"param",
+		"number",
+		"outer",
+		"checked",
+		"call"
+	].includes(value.op)) return true;
+	if (value.op === "convert") return alwaysNumber(value.value) || isInteger(value.type);
+	if (isInteger(typeOf$1(value))) return true;
+	return value.op === "math" && [
+		"abs",
+		"floor",
+		"ceiling",
+		"round"
+	].includes(value.name);
+}
+function u32(value) {
+	const bytes = [];
+	do {
+		const low = value & 127;
+		value >>>= 7;
+		bytes.push(value ? low | 128 : low);
+	} while (value);
+	return bytes;
+}
+var f64 = (value) => [68, ...new Uint8Array(new Float64Array([value]).buffer)];
+var f32 = (value) => [67, ...new Uint8Array(new Float32Array([value]).buffer)];
+function i32(value) {
+	const bytes = [I32_CONST];
+	value |= 0;
+	for (;;) {
+		const low = value & 127;
+		value >>= 7;
+		if (value === (low & 64 ? -1 : 0)) return [...bytes, low];
+		bytes.push(low | 128);
+	}
+}
+var text = (value) => {
+	const bytes = [...value].map((character) => character.charCodeAt(0));
+	return [...u32(bytes.length), ...bytes];
+};
+var functionType = (params, results) => [
+	96,
+	...u32(params.length),
+	...params,
+	...u32(results.length),
+	...results
+];
+function functionBody(locals, code) {
+	const content = [
+		...u32(locals.length),
+		...locals.flatMap((type) => [1, type]),
+		...code,
+		END
+	];
+	return [...u32(content.length), ...content];
+}
+function section(id, entries) {
+	if (entries.length === 0) return [];
+	const content = [...u32(entries.length), ...entries.flat()];
+	return [
+		id,
+		...u32(content.length),
+		...content
+	];
+}
+// src/handwritten-wgsl.ts
+/** A number without a type has 32 bits. */
+var WGSL_TYPES = {
+	num: "f32",
+	f32: "f32",
+	i32: "i32",
+	u32: "u32",
+	bool: "bool"
+};
+/** Names of what is put around a function begin with this, so nothing written by hand can meet them. */
+var RESERVED = "compute_";
+/**
+* Reads handwritten WGSL as far as needed: the types of `fn kernel`, and where loops begin. A GPU cannot be
+* stopped, so each round of a loop runs `tired` first and leaves the function when it is true.
+*/
+function readWgsl(source, tired) {
+	const tokens = tokenize(source);
+	const text = (index) => tokens[index]?.text;
+	tokens.forEach(({ text: word, line }, index) => {
+		if (word === "@") throw compileError("Attributes (@…) cannot be used here.", line);
+		if ([
+			"enable",
+			"requires",
+			"diagnostic",
+			"override"
+		].includes(word)) throw compileError(`${word} cannot be used here.`, line);
+		if (word.startsWith("compute_")) throw compileError(`Names cannot begin with ${RESERVED}.`, line);
+		if (word === "var" && text(index + 1) === "<" && !["private", "function"].includes(text(index + 2) ?? "")) throw compileError(`Memory of the kind ${text(index + 2)} cannot be used here.`, line);
+	});
+	let kernel;
+	let result = "";
+	let code = "", copied = 0;
+	for (let index = 0; index < tokens.length; index++) {
+		const { text: word, line } = tokens[index];
+		const body = () => {
+			const found = tokens.findIndex((token, at) => at > index && token.text === "{");
+			if (found < 0) throw compileError(`This ${word} has no {.`, line);
+			return found;
+		};
+		if (word === "fn") {
+			const end = body();
+			let close = index + 2;
+			for (let depth = 0; close < end; close++) if (text(close) === "(") depth++;
+			else if (text(close) === ")" && --depth === 0) break;
+			result = text(close + 1) === "->" ? tokens.slice(close + 2, end).map((token) => token.text).join("") : "";
+			if (text(index + 1) === "kernel") kernel = {
+				params: tokens.slice(index + 3, close).map((token) => token.text).join(" ").split(" , ").join(",").split(",").map((param) => param.split(":")[1]?.trim() ?? "").filter(Boolean),
+				result
+			};
+		} else if (word === "loop" || word === "while" || word === "for") {
+			const { at } = tokens[body()];
+			code += `${source.slice(copied, at + 1)} if (${tired}) { return${result ? ` ${result}()` : ""}; }`;
+			copied = at + 1;
+		}
+	}
+	if (!kernel) throw compileError("There is no fn kernel.");
+	return {
+		...kernel,
+		code: code + source.slice(copied)
+	};
+}
+function tokenize(source) {
+	const tokens = [];
+	let line = 1;
+	const token = /\/\*|\/\/[^\n]*|\n|[^\S\n]+|[\p{L}_][\p{L}\p{N}_]*|[\d.][\w.]*|->|./gu;
+	for (let match = token.exec(source); match; match = token.exec(source)) {
+		const [text] = match;
+		if (text === "\n") line++;
+		else if (text === "/*") {
+			const start = line;
+			for (let depth = 1; depth > 0;) {
+				const next = /\/\*|\*\/|\n/gu;
+				next.lastIndex = token.lastIndex;
+				const found = next.exec(source);
+				if (!found) throw compileError("This comment has no end.", start);
+				if (found[0] === "\n") line++;
+				else depth += found[0] === "/*" ? 1 : -1;
+				token.lastIndex = next.lastIndex;
+			}
+		} else if (!/^(?:\s|\/\/)/u.test(text)) tokens.push({
+			text,
+			at: match.index,
+			line
+		});
+	}
+	return tokens;
+}
+// src/engine-wgsl.ts
+/**
+* How often one item may go round its loops, all of them together. Work on a GPU cannot be stopped, and one
+* that does not answer holds up the whole screen.
+*/
+var MAX_ROUNDS = 1e5;
+var wgslType = (type) => WGSL_TYPES[type];
+function writtenText({ source, params, result }) {
+	const written = readWgsl(source, "compute_tired()");
+	const found = signatureText(written.params, written.result);
+	const expected = signatureText(params.map(({ type }) => wgslType(type)), wgslType(result));
+	if (found !== expected) throw compileError(`kernel is ${found}, but the definition of the function needs ${expected}.`);
+	return written.code;
+}
+/** Checks what can be known without a GPU. */
+function checkWgsl(program) {
+	writtenText(program);
+}
+// src/function-port.ts
+/** The port of TurboWarp-Named-Functions, as far as this extension uses it. */
+var FUNCTION_CALLS_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/function-calls/v1");
+/** Names the opcode of the `call` blocks that have one input for each argument. */
+var CALL_BLOCKS_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/call-blocks/v1");
 // src/lower.ts
 var ARITHMETIC = {
 	operator_add: "add",
@@ -434,6 +2002,15 @@ function parametersOf(source) {
 		throw new ComputeError("NOT_CONVERTIBLE", `Argument ${name} of ${source.name} must be a number or a boolean.`);
 	});
 }
+/** The type of the number that a definition promises, if it names one. */
+function returnTypeOf(source) {
+	const returned = formatOf(source.returns, `The result of ${source.name}`);
+	return returned && NUMBER_TYPES[returned];
+}
+/** Whether the definition asks for 64 bits somewhere. */
+function wantsDouble({ parameters, returns }) {
+	return [...Object.values(parameters.properties ?? {}), returns].some((rule) => rule?.format === "double");
+}
 /** The JSON Schema type of an argument. */
 function ruleOf(source, name) {
 	return String(source.parameters.properties[name]?.type);
@@ -465,10 +2042,8 @@ var Lowering = class Lowering {
 		this.shared = shared;
 		this.locals = /* @__PURE__ */ new Map();
 		this.params = parametersOf(source);
-		const returned = formatOf(source.returns, `The result of ${source.name}`);
-		this.promised = returned && NUMBER_TYPES[returned];
-		const rules = Object.values(source.parameters.properties ?? {});
-		if (returned === "f64" || rules.some((rule) => rule?.format === "double")) shared.double = true;
+		this.promised = returnTypeOf(source);
+		if (wantsDouble(source)) shared.double = true;
 		this.blocks = shared.project.blocksOf(source.targetId);
 		this.port = shared.project.port;
 	}
@@ -503,8 +2078,8 @@ var Lowering = class Lowering {
 				const added = this.input(block, change ? "NUM" : "STRING", assigned, depth);
 				const known = this.locals.get(name)?.type;
 				let value = change ? asNumber(added) : added;
-				if (known && known !== "bool" && typeOf(value) !== "bool") value = this.bring(block, value, known, `The thread variable ${name}`);
-				const { index, type } = this.local(block, name, typeOf(value));
+				if (known && known !== "bool" && typeOf$1(value) !== "bool") value = this.bring(block, value, known, `The thread variable ${name}`);
+				const { index, type } = this.local(block, name, typeOf$1(value));
 				if (change) value = {
 					op: "add",
 					...typed(type),
@@ -548,7 +2123,7 @@ var Lowering = class Lowering {
 				});
 			} else if (block.opcode === "control_repeat") {
 				const counted = asNumber(this.input(block, "TIMES", assigned, depth));
-				const times = typeOf(counted) === "num" ? counted : {
+				const times = typeOf$1(counted) === "num" ? counted : {
 					op: "convert",
 					type: "num",
 					value: counted
@@ -561,8 +2136,8 @@ var Lowering = class Lowering {
 			} else if (block.opcode === this.port.returnOpcode) {
 				let value = this.input(block, "VALUE", assigned, depth);
 				const wanted = this.promised ?? this.result;
-				if (wanted && wanted !== "bool" && typeOf(value) !== "bool") value = this.bring(block, value, wanted, `The result of ${this.source.name}`);
-				const type = typeOf(value);
+				if (wanted && wanted !== "bool" && typeOf$1(value) !== "bool") value = this.bring(block, value, wanted, `The result of ${this.source.name}`);
+				const type = typeOf$1(value);
 				if (this.result !== void 0 && this.result !== type) this.fail(block, "The function returns a number in one place and a boolean in another");
 				this.result = type;
 				statements.push({
@@ -699,7 +2274,7 @@ var Lowering = class Lowering {
 	}
 	/** Rounding leaves an integer as it is; the other functions give fractions. */
 	math(block, name, value) {
-		const type = typeOf(value);
+		const type = typeOf$1(value);
 		if (isInteger(type)) {
 			if ([
 				"floor",
@@ -717,7 +2292,7 @@ var Lowering = class Lowering {
 	}
 	/** Gives both sides one type. Only typed numbers and booleans follow the other side. */
 	pair(block, left, right) {
-		const types = [typeOf(left), typeOf(right)];
+		const types = [typeOf$1(left), typeOf$1(right)];
 		if (types[0] === types[1]) return {
 			type: types[0],
 			left,
@@ -736,8 +2311,8 @@ var Lowering = class Lowering {
 		return this.fail(block, `${NAMES[types[0]]} and ${NAMES[types[1]]} cannot be mixed; convert one of them first`);
 	}
 	bring(block, value, type, what) {
-		if (typeOf(value) === type) return value;
-		if (!follows(value)) this.fail(block, `${what} is ${NAMES[type]}, but the value is ${NAMES[typeOf(value)]}; convert it first`);
+		if (typeOf$1(value) === type) return value;
+		if (!follows(value)) this.fail(block, `${what} is ${NAMES[type]}, but the value is ${NAMES[typeOf$1(value)]}; convert it first`);
 		if (value.op === "const" && (isInteger(type) ? fit[type](value.value) !== value.value : !Number.isFinite(fit[type](value.value)))) this.fail(block, `${what} is ${NAMES[type]}, which cannot hold ${value.value}`);
 		return into(value, type);
 	}
@@ -778,7 +2353,7 @@ var Lowering = class Lowering {
 			const input = inputs.get(name);
 			if (type === "bool") return this.condition(block, input, assigned, depth);
 			const given = this.input(block, input, assigned, depth);
-			if (typeOf(given) === "bool") this.fail(block, `Argument ${name} of ${source.name} must be a number`);
+			if (typeOf$1(given) === "bool") this.fail(block, `Argument ${name} of ${source.name} must be a number`);
 			const value = this.bring(block, given, type, `Argument ${name} of ${source.name}`);
 			if (isInteger(type)) return value;
 			return {
@@ -803,7 +2378,7 @@ var Lowering = class Lowering {
 	condition(block, name, assigned, depth) {
 		if (!block.inputs?.[name]?.block) return { op: "false" };
 		const value = this.input(block, name, assigned, depth);
-		if (typeOf(value) !== "bool") this.fail(block, `${name} must be a boolean`);
+		if (typeOf$1(value) !== "bool") this.fail(block, `${name} must be a boolean`);
 		return value;
 	}
 	literal(block, name) {
@@ -839,7 +2414,7 @@ var typed = (type) => type === "num" ? {} : { type };
 /** Numbers typed into a block, and booleans, have no type of their own. */
 var follows = (value) => (value.op === "const" || value.op === "number") && value.type === void 0;
 function into(value, type) {
-	if (typeOf(value) === type) return value;
+	if (typeOf$1(value) === type) return value;
 	if (value.op === "const") return {
 		op: "const",
 		value: fit[type](value.value),
@@ -857,7 +2432,7 @@ function into(value, type) {
 	};
 }
 function asNumber(value) {
-	return typeOf(value) === "bool" ? {
+	return typeOf$1(value) === "bool" ? {
 		op: "number",
 		value
 	} : value;
@@ -902,19 +2477,38 @@ function bindArguments(source, params, text, counted) {
 		itemRule: ruled(free[0])
 	};
 }
-function readItems(value, rule) {
-	const list = parse(value, "The items");
-	if (!Array.isArray(list)) throw invalid("The items must be a JSON array.");
-	limit(list.length);
-	return { items: Float64Array.from(list, (item, index) => toNumber(item, rule, `Item ${index} (from 0)`, index)) };
+function readGiven(value, buffers) {
+	const given = parse(value, "The items");
+	if (Array.isArray(given)) {
+		limit(given.length, MAX_ITEMS);
+		return { list: given };
+	}
+	if (typeof given === "number") return readCount(given);
+	const name = given?.$buffer;
+	if (typeof name !== "string") throw invalid("The items must be a JSON array or a buffer.");
+	const buffer = buffers.get(name);
+	if (!buffer) throw invalid(`There is no buffer ${name}.`);
+	return { buffer };
 }
 function readCount(value) {
 	if (!Number.isInteger(value) || value < 0) throw invalid("The count must be a whole number, 0 or more.");
-	limit(value);
 	return { count: value };
 }
-function limit(count) {
-	if (count > 1e5) throw new ComputeError("LIMIT", `${count} items are more than the ${MAX_ITEMS} a task can take.`);
+/** Checks the items and copies them, so that later changes do not reach the task. */
+function readItems(given, rule, max) {
+	if ("count" in given) {
+		limit(given.count, max);
+		return given;
+	}
+	const what = (index) => `Item ${index} (from 0)`;
+	if ("list" in given) return { items: Float64Array.from(given.list, (item, index) => toNumber(item, rule, what(index), index)) };
+	const { type, numbers } = given.buffer;
+	limit(numbers.length, max);
+	if (type === rule.type && (rule.rule !== "integer" || type !== "num")) return { items: Float64Array.from(numbers) };
+	return { items: Float64Array.from(numbers, (item, index) => toNumber(type === "bool" ? item === 1 : item, rule, what(index), index)) };
+}
+function limit(count, max) {
+	if (count > max) throw new ComputeError("LIMIT", `${count} items are more than the ${max} a task ${max === 1e5 ? "without a buffer " : ""}can take.`);
 }
 function toNumber(value, { rule, type }, what, item) {
 	if (rule === "boolean") {
@@ -938,6 +2532,16 @@ var japaneseLabels = {
 	lastTask: "最後に開始した計算",
 	taskInfo: "計算 [TASK] の [INFO]",
 	cancelTask: "計算 [TASK] を取り消す",
+	startInto: "計算を開始 関数 [FUNCTION] を [ITEMS] に 引数 [ARGS] 実行先 [ENGINE] 結果をバッファー [BUFFER] に入れ 終わったら [THEN] を呼ぶ",
+	promiseInto: "計算を開始 関数 [FUNCTION] を [ITEMS] に 引数 [ARGS] 実行先 [ENGINE] 結果をバッファー [BUFFER] に入れる",
+	setBuffer: "バッファー [BUFFER] を [NUMBERS] にする（[TYPE]）",
+	buffer: "バッファー [BUFFER]",
+	bufferItem: "バッファー [BUFFER] の [INDEX] 番（0から）",
+	bufferLength: "バッファー [BUFFER] の長さ",
+	replaceItem: "バッファー [BUFFER] の [INDEX] 番（0から）を [VALUE] にする",
+	deleteBuffer: "バッファー [BUFFER] を消す",
+	implement: "関数 [FUNCTION] を [LANGUAGE] で実装 [SOURCE]",
+	compare: "関数 [FUNCTION] を [ITEMS] に 引数 [ARGS] ブロックと実行先 [ENGINE] の最初の違い 許す差 [TOLERANCE]",
 	convertNumber: "[VALUE] を [TYPE] に変換",
 	bitwise: "[A] [OPERATION] [B]（[TYPE]）",
 	canConvert: "関数 [FUNCTION] は変換できる？",
@@ -1223,12 +2827,6 @@ function requestResponseMessage(ep, pendingListeners, msg, transfers) {
 function generateUUID() {
 	return new Array(4).fill(0).map(() => Math.floor(Math.random() * Number.MAX_SAFE_INTEGER).toString(16)).join("-");
 }
-// src/engine-wgsl.ts
-/**
-* How often one item may go round its loops, all of them together. Work on a GPU cannot be stopped, and one
-* that does not answer holds up the whole screen.
-*/
-var MAX_ROUNDS = 1e5;
 // src/manager.ts
 var DEFAULT_TIMEOUT_MS = 3e4;
 /** Ranges for each Worker: enough to even out items of different cost. */
@@ -1468,7 +3066,7 @@ function messageOf(error) {
 	return error instanceof Error ? error.message : String(error);
 }
 // src/worker-source.ts
-var worker_source_default = "\"use strict\";(()=>{var je=Symbol(\"Comlink.proxy\"),$t=Symbol(\"Comlink.endpoint\"),Rt=Symbol(\"Comlink.releaseProxy\"),Ae=Symbol(\"Comlink.finalizer\"),oe=Symbol(\"Comlink.thrown\"),ze=e=>typeof e==\"object\"&&e!==null||typeof e==\"function\",Mt={canHandle:e=>ze(e)&&e[je],serialize(e){let{port1:t,port2:r}=new MessageChannel;return ie(e,t),[r,[r]]},deserialize(e){return e.start(),Pt(e)}},Tt={canHandle:e=>ze(e)&&oe in e,serialize({value:e}){let t;return e instanceof Error?t={isError:!0,value:{message:e.message,name:e.name,stack:e.stack}}:t={isError:!1,value:e},[t,[]]},deserialize(e){throw e.isError?Object.assign(new Error(e.value.message),e.value):e.value}},He=new Map([[\"proxy\",Mt],[\"throw\",Tt]]);function Ct(e,t){for(let r of e)if(t===r||r===\"*\"||r instanceof RegExp&&r.test(t))return!0;return!1}function ie(e,t=globalThis,r=[\"*\"]){t.addEventListener(\"message\",function l(a){if(!a||!a.data)return;if(!Ct(r,a.origin)){console.warn(`Invalid origin '${a.origin}' for comlink proxy`);return}let{id:c,type:n,path:u}=Object.assign({path:[]},a.data),o=(a.data.argumentList||[]).map(V),b;try{let m=u.slice(0,-1).reduce((y,i)=>y[i],e),d=u.reduce((y,i)=>y[i],e);switch(n){case\"GET\":b=d;break;case\"SET\":m[u.slice(-1)[0]]=V(a.data.value),b=!0;break;case\"APPLY\":b=d.apply(m,o);break;case\"CONSTRUCT\":{let y=new d(...o);b=Ft(y)}break;case\"ENDPOINT\":{let{port1:y,port2:i}=new MessageChannel;ie(e,i),b=Re(y,[y])}break;case\"RELEASE\":b=void 0;break;default:return}}catch(m){b={value:m,[oe]:0}}Promise.resolve(b).catch(m=>({value:m,[oe]:0})).then(m=>{let[d,y]=ue(m);t.postMessage(Object.assign(Object.assign({},d),{id:c}),y),n===\"RELEASE\"&&(t.removeEventListener(\"message\",l),Ke(t),Ae in e&&typeof e[Ae]==\"function\"&&e[Ae]())}).catch(m=>{let[d,y]=ue({value:new TypeError(\"Unserializable return value\"),[oe]:0});t.postMessage(Object.assign(Object.assign({},d),{id:c}),y)})}),t.start&&t.start()}function kt(e){return e.constructor.name===\"MessagePort\"}function Ke(e){kt(e)&&e.close()}function Pt(e,t){let r=new Map;return e.addEventListener(\"message\",function(a){let{data:c}=a;if(!c||!c.id)return;let n=r.get(c.id);if(n)try{n(c)}finally{r.delete(c.id)}}),$e(e,r,[],t)}function ne(e){if(e)throw new Error(\"Proxy has been released and is not useable\")}function Ye(e){return j(e,new Map,{type:\"RELEASE\"}).then(()=>{Ke(e)})}var ae=new WeakMap,se=\"FinalizationRegistry\"in globalThis&&new FinalizationRegistry(e=>{let t=(ae.get(e)||0)-1;ae.set(e,t),t===0&&Ye(e)});function St(e,t){let r=(ae.get(t)||0)+1;ae.set(t,r),se&&se.register(e,t,e)}function vt(e){se&&se.unregister(e)}function $e(e,t,r=[],l=function(){}){let a=!1,c=new Proxy(l,{get(n,u){if(ne(a),u===Rt)return()=>{vt(c),Ye(e),t.clear(),a=!0};if(u===\"then\"){if(r.length===0)return{then:()=>c};let o=j(e,t,{type:\"GET\",path:r.map(b=>b.toString())}).then(V);return o.then.bind(o)}return $e(e,t,[...r,u])},set(n,u,o){ne(a);let[b,m]=ue(o);return j(e,t,{type:\"SET\",path:[...r,u].map(d=>d.toString()),value:b},m).then(V)},apply(n,u,o){ne(a);let b=r[r.length-1];if(b===$t)return j(e,t,{type:\"ENDPOINT\"}).then(V);if(b===\"bind\")return $e(e,t,r.slice(0,-1));let[m,d]=De(o);return j(e,t,{type:\"APPLY\",path:r.map(y=>y.toString()),argumentList:m},d).then(V)},construct(n,u){ne(a);let[o,b]=De(u);return j(e,t,{type:\"CONSTRUCT\",path:r.map(m=>m.toString()),argumentList:o},b).then(V)}});return St(c,e),c}function It(e){return Array.prototype.concat.apply([],e)}function De(e){let t=e.map(ue);return[t.map(r=>r[0]),It(t.map(r=>r[1]))]}var Ze=new WeakMap;function Re(e,t){return Ze.set(e,t),e}function Ft(e){return Object.assign(e,{[je]:!0})}function ue(e){for(let[t,r]of He)if(r.canHandle(e)){let[l,a]=r.serialize(e);return[{type:\"HANDLER\",name:t,value:l},a]}return[{type:\"RAW\",value:e},Ze.get(e)||[]]}function V(e){switch(e.type){case\"HANDLER\":return He.get(e.name).deserialize(e.value);case\"RAW\":return e.value}}function j(e,t,r,l){return new Promise(a=>{let c=Ot();t.set(c,a),e.start&&e.start(),e.postMessage(Object.assign({id:c},r),l)})}function Ot(){return new Array(4).fill(0).map(()=>Math.floor(Math.random()*Number.MAX_SAFE_INTEGER).toString(16)).join(\"-\")}var T=e=>e===\"i32\"||e===\"u32\";function $(e){switch(e.op){case\"param\":case\"local\":case\"call\":case\"convert\":case\"bits\":return e.type;case\"true\":case\"false\":case\"lt\":case\"gt\":case\"equals\":case\"and\":case\"or\":case\"not\":return\"bool\";case\"outer\":return\"num\";case\"checked\":return $(e.value);default:return e.type??\"num\"}}var _t=1e5,Me=64,Ut=`\nvar<private> failed: u32;\nvar<private> rounds: u32;\nfn stop(why: u32) { if (failed == 0u) { failed = why; } }\nfn ok(x: f32) -> f32 { if ((bitcast<u32>(x) & 0x7f800000u) == 0x7f800000u) { stop(1u); } return x; }\nfn whole(x: f32) -> f32 { if (floor(ok(x)) != x) { stop(1u); } return x; }\nfn tired() -> bool { rounds += 1u; if (rounds > ${_t}u) { stop(2u); } return failed != 0u; }\n// A constant that went through a function is no constant any more, so sums of them are not worked out early.\nfn k(x: f32) -> f32 { return x; }\nfn ki(x: i32) -> i32 { return x; }\nfn ku(x: u32) -> u32 { return x; }\nfn lt(a: f32, b: f32) -> bool { return ok(a) < ok(b); }\nfn gt(a: f32, b: f32) -> bool { return ok(a) > ok(b); }\nfn equals(a: f32, b: f32) -> bool { return ok(a) == ok(b); }\n// A quotient may be a little off, which matters before rounding down. If a whole one fits, it is the right one.\nfn divide(a: f32, b: f32) -> f32 {\n  if (ok(b) == 0f) { stop(1u); return 0f; }\n  let q = a / b;\n  let near = round(q);\n  return select(q, near, near * b == a);\n}\nfn modulo(a: f32, b: f32) -> f32 {\n  var rest = ok(a) - b * floor(divide(a, b));\n  if (b > 0f) {\n    if (rest < 0f) { rest += b; }\n    if (rest >= b) { rest -= b; }\n  } else {\n    if (rest > 0f) { rest += b; }\n    if (rest <= b) { rest -= b; }\n  }\n  return rest;\n}\nfn moduloi(a: i32, b: i32) -> i32 {\n  if (b == 0) { stop(1u); return 0; }\n  let rest = a % b;\n  return select(rest, rest + b, rest != 0 && (rest ^ b) < 0);\n}\nfn modulou(a: u32, b: u32) -> u32 { if (b == 0u) { stop(1u); return 0u; } return a % b; }\n// Cuts off the fraction and wraps around. A number this large is a multiple of 256, so nothing is rounded.\nfn integer(x: f32) -> i32 {\n  let cut = trunc(ok(x));\n  if (abs(cut) < 2147483648f) { return i32(cut); }\n  return bitcast<i32>(u32(cut - floor(cut * 2.3283064365386963e-10f) * 4294967296f));\n}\nfn halves(x: f32) -> f32 { let low = floor(ok(x)); return select(low, low + 1f, x - low >= 0.5f); }\nfn root(x: f32) -> f32 { if (ok(x) < 0f) { stop(1u); return 0f; } return sqrt(x); }\nfn ln(x: f32) -> f32 { if (ok(x) <= 0f) { stop(1u); return 0f; } return log(x); }\n// Sine of x degrees and some quarter turns, exact at every quarter.\nfn wave(x: f32, quarters: f32) -> f32 {\n  let q = round(ok(x) / 90f);\n  let rest = (x - q * 90f) * 0.017453292f;\n  let turn = q + quarters - 4f * floor((q + quarters) * 0.25f);\n  let size = select(sin(rest), cos(rest), turn == 1f || turn == 3f);\n  return select(size, -size, turn >= 2f);\n}\nfn unit(x: f32) -> f32 { if (abs(ok(x)) > 1f) { stop(1u); return 0f; } return x; }\n`,Nt={abs:e=>`abs(${e})`,floor:e=>`floor(ok(${e}))`,ceiling:e=>`ceil(ok(${e}))`,round:e=>`halves(${e})`,sqrt:e=>`root(${e})`,sin:e=>`wave(${e}, 0f)`,cos:e=>`wave(${e}, 1f)`,tan:e=>`divide(wave(${e}, 0f), wave(${e}, 1f))`,asin:e=>`(asin(unit(${e})) * 57.29578f)`,acos:e=>`(acos(unit(${e})) * 57.29578f)`,atan:e=>`(atan(ok(${e})) * 57.29578f)`,ln:e=>`ln(${e})`,log:e=>`(ln(${e}) * 0.4342945f)`,\"e ^\":e=>`ok(exp(ok(${e})))`,\"10 ^\":e=>`ok(pow(10f, ok(${e})))`},Bt={lt:\"<\",gt:\">\",equals:\"==\"},Gt={and:\"&\",or:\"|\",xor:\"^\"},Lt={add:\"+\",subtract:\"-\",multiply:\"*\"},O=e=>e===\"num\"?\"f32\":e,qt=e=>`${O(e)}()`;function Xe({program:e,bindings:t}){let r=t.filter(a=>typeof a==\"object\").length,l=t.map((a,c)=>{let n=e.params[c].type;if(a===\"index\")return`${O(n)}(span.start + id.x)`;let u=a===\"item\"?\"items[id.x]\":`args[${a.arg}]`;return n===\"bool\"?`(${u} != 0u)`:`bitcast<${O(n)}>(${u})`});return`struct Span { start: u32, count: u32 }\n@group(0) @binding(0) var<uniform> span: Span;\n@group(0) @binding(1) var<storage, read> args: array<u32>;\n@group(0) @binding(2) var<storage, read> items: array<u32>;\n@group(0) @binding(3) var<storage, read_write> results: array<u32>;\n@group(0) @binding(4) var<storage, read_write> faults: array<atomic<u32>, 2>;\n${Ut}\n${e.functions.map((a,c)=>Qe(`f${c}`,a,r)).join(`\n`)}\n${Qe(\"kernel\",e,r)}\n@compute @workgroup_size(${Me})\nfn main(@builtin(global_invocation_id) id: vec3<u32>) {\n  if (id.x >= span.count) { return; }\n  let result = kernel(${l.join(\", \")});\n  results[id.x] = ${e.result===\"bool\"?\"u32(result)\":\"bitcast<u32>(result)\"};\n  if (failed != 0u) { atomicMin(&faults[failed - 1u], id.x); }\n}\n`}function Qe(e,{params:t,locals:r,result:l,body:a},c){let n=0,u=i=>[\"num\",\"f32\"].includes($(i))?`ok(${o(i)})`:o(i);function o(i){switch(i.op){case\"const\":return T($(i))?`${i.type===\"i32\"?\"ki(i32\":\"ku(u32\"}(${i.value}))`:`k(${Vt(i.value)})`;case\"true\":case\"false\":return i.op;case\"param\":return`p${i.index}`;case\"local\":return`v${i.index}`;case\"outer\":return`bitcast<f32>(args[${c+i.index}])`;case\"number\":return`${O($(i))}(${o(i.value)})`;case\"convert\":return b(i.value,i.type);case\"bits\":return m(i);case\"checked\":return`${i.whole?\"whole\":\"ok\"}(${o(i.value)})`;case\"call\":return`f${i.index}(${i.args.map(o).join(\", \")})`;case\"not\":return`!(${o(i.value)})`;case\"and\":return`(${o(i.left)} & ${o(i.right)})`;case\"or\":return`(${o(i.left)} | ${o(i.right)})`;case\"add\":case\"subtract\":case\"multiply\":return`(${o(i.left)} ${Lt[i.op]} ${o(i.right)})`;case\"divide\":return`divide(${o(i.left)}, ${o(i.right)})`;case\"mod\":return`modulo${$(i)===\"i32\"?\"i\":$(i)===\"u32\"?\"u\":\"\"}(${o(i.left)}, ${o(i.right)})`;case\"math\":return T($(i))?`abs(${o(i.value)})`:Nt[i.name](o(i.value));case\"lt\":case\"gt\":case\"equals\":return T($(i.left))?`(${o(i.left)} ${Bt[i.op]} ${o(i.right)})`:`${i.op}(${o(i.left)}, ${o(i.right)})`}}function b(i,w){let A=$(i),R=o(i);return O(A)===O(w)?R:w===\"num\"||w===\"f32\"?`f32(${R})`:T(A)?`bitcast<${w}>(${R})`:w===\"i32\"?`integer(${R})`:`bitcast<u32>(integer(${R}))`}function m({name:i,type:w,left:A,right:R}){if(i===\"left\"||i===\"right\"){let h=w===\"i32\"?`bitcast<u32>(${o(R)})`:o(R);return`(${o(A)} ${i===\"left\"?\"<<\":\">>\"} (${h} & 31u))`}return`(${o(A)} ${Gt[i]} ${o(R)})`}let d=i=>i.map(y).join(`\n`);function y(i){switch(i.op){case\"set\":return`v${i.index} = ${o(i.value)};`;case\"if\":return`if (${o(i.condition)}) {\n${d(i.then)}\n} else {\n${d(i.otherwise)}\n}`;case\"until\":return`loop {\nif (${o(i.condition)}) { break; }\nif (tired()) { break; }\n${d(i.body)}\n}`;case\"repeat\":{let w=`r${n++}`;return`var ${w} = ok(${o(i.times)});\nloop {\nif (${w} < 0.5f) { break; }\nif (tired()) { break; }\n${w} -= 1f;\n${d(i.body)}\n}`}case\"return\":return`return ${u(i.value)};`}}return`fn ${e}(${t.map(({type:i},w)=>`p${w}: ${O(i)}`).join(\", \")}) -> ${O(l)} {\n${r.map((i,w)=>`var v${w}: ${O(i)};`).join(`\n`)}\n${d(a)}\nreturn ${qt(l)};\n}`}var Vt=e=>`${Math.fround(e)}f`;var I=class extends Error{constructor(r,l){super(l);this.code=r}},ce=4294967295,fe=8,le;function Wt(){return le??(le=Dt().then(e=>(e.lost.then(()=>{le=void 0}),e),e=>{throw le=void 0,e})),le}async function Dt(){let t=await globalThis.navigator?.gpu?.requestAdapter({powerPreference:\"high-performance\"});if(!t)throw new I(\"UNAVAILABLE\",\"WebGPU cannot be used here.\");try{return await t.requestDevice()}catch(r){throw new I(\"UNAVAILABLE\",`WebGPU cannot be used here: ${Te(r)}`)}}function et(e){let t=Xe(e),r;return async l=>{if(l.count===0)return{values:new Float64Array(0)};let a=await Wt();try{return r?.device!==a&&(r=await jt(a,t)),await zt(r,e,l)}catch(c){throw await Kt(a)?new I(\"DEVICE_LOST\",\"The GPU was lost in the middle of the task. Starting it again may work.\"):c instanceof I?c:new I(\"UNAVAILABLE\",`WebGPU failed: ${Te(c)}`)}}}async function jt(e,t){let r=e.createBindGroupLayout({entries:[\"uniform\",\"read-only-storage\",\"read-only-storage\",\"storage\",\"storage\"].map((a,c)=>({binding:c,visibility:GPUShaderStage.COMPUTE,buffer:{type:a}}))}),l=e.createShaderModule({code:t});try{let a=await e.createComputePipelineAsync({layout:e.createPipelineLayout({bindGroupLayouts:[r]}),compute:{module:l,entryPoint:\"main\"}});return{device:e,layout:r,pipeline:a}}catch(a){let{messages:c}=await l.getCompilationInfo(),n=c.find(({type:u})=>u===\"error\");throw new I(\"COMPILE\",`The GPU does not take the function: ${n?.message??Te(a)}`)}}async function zt({device:e,layout:t,pipeline:r},l,{start:a,count:c,items:n,args:u,outer:o}){let b=[],m=(A,R)=>{let h=typeof R==\"number\"?R:Math.max(4,R.byteLength),g=e.createBuffer({size:h,usage:A|GPUBufferUsage.COPY_DST});return b.push(g),typeof R!=\"number\"&&e.queue.writeBuffer(g,0,R),g},{STORAGE:d,UNIFORM:y,COPY_SRC:i,MAP_READ:w}=GPUBufferUsage;try{e.pushErrorScope(\"validation\"),e.pushErrorScope(\"out-of-memory\");let{program:{params:A,result:R},bindings:h}=l,g=A[h.indexOf(\"item\")]?.type,E=g?Je(n??Array.from({length:c},(v,Z)=>a+Z),()=>g):new Uint32Array(0),B=A.filter((v,Z)=>typeof h[Z]==\"object\").map(({type:v})=>v),q=m(d|i,c*4),s=m(d|i,Uint32Array.of(ce,ce)),x=m(w,fe+c*4),P=[m(y,Uint32Array.of(a,c)),m(d,Je([...u,...o],v=>B[v]??\"num\")),m(d,E),q,s],te=e.createCommandEncoder(),re=te.beginComputePass();re.setPipeline(r),re.setBindGroup(0,e.createBindGroup({layout:t,entries:P.map((v,Z)=>({binding:Z,resource:{buffer:v}}))})),re.dispatchWorkgroups(Math.ceil(c/Me)),re.end(),te.copyBufferToBuffer(s,0,x,0,fe),te.copyBufferToBuffer(q,0,x,fe,c*4),e.queue.submit([te.finish()]);let[Et,...At]=await Promise.all([x.mapAsync(GPUMapMode.READ).then(()=>{},v=>v),e.popErrorScope(),e.popErrorScope()]),Ve=At.find(v=>v)??Et;if(Ve)throw new Error(Ve.message);let We=x.getMappedRange(),[we,Ee]=new Uint32Array(We,0,2);return we!==ce||Ee!==ce?{fault:a+Math.min(we,Ee),why:we<Ee?\"number\":\"rounds\"}:{values:Float64Array.from(new Ht[R](We,fe,c))}}finally{for(let A of b)A.destroy()}}var Ht={num:Float32Array,f32:Float32Array,i32:Int32Array,u32:Uint32Array,bool:Uint32Array};function Je(e,t){let r=new Uint32Array(e.length),l={num:new Float32Array(r.buffer),i32:new Int32Array(r.buffer),u32:r};for(let a=0;a<e.length;a++){let c=t(a);l[c===\"f32\"?\"num\":c===\"bool\"?\"u32\":c][a]=e[a]}return r}function Kt(e){return Promise.race([e.lost.then(()=>!0),new Promise(t=>{setTimeout(()=>t(!1),100)})])}var Te=e=>e instanceof Error?e.message:String(e);function z(e,t){let r=e%t;return r/t<0?r+t:r}var Ce=e=>Math.PI*e/180,ke=e=>Math.round(e*1e10)/1e10,pe={abs:Math.abs,floor:Math.floor,ceiling:Math.ceil,sqrt:Math.sqrt,round:Math.round,sin:e=>ke(Math.sin(Ce(e))),cos:e=>ke(Math.cos(Ce(e))),tan:e=>{let t=e%360;return t===90||t===-270?1/0:t===-90||t===270?-1/0:ke(Math.tan(Ce(t)))},asin:e=>Math.asin(e)*180/Math.PI,acos:e=>Math.acos(e)*180/Math.PI,atan:e=>Math.atan(e)*180/Math.PI,ln:Math.log,log:e=>Math.log(e)/Math.LN10,\"e ^\":Math.exp,\"10 ^\":e=>Math.pow(10,e)},F={num:e=>e,f32:Math.fround,i32:e=>e|0,u32:e=>e>>>0};function tt(e,t,r,l){switch(e){case\"and\":return F[t](r&l);case\"or\":return F[t](r|l);case\"xor\":return F[t](r^l);case\"left\":return F[t](r<<l);case\"right\":return t===\"i32\"?r>>l:r>>>l}}function nt({program:e,bindings:t}){let r={outer:[],functions:[]};for(let c of e.functions)r.functions.push(rt(c,r));let l=rt(e,r),a=[];return({start:c,count:n,items:u,args:o,outer:b})=>{let m=new Float64Array(n);r.outer=b;for(let d=0;d<n;d++){t.forEach((y,i)=>{a[i]=y===\"index\"?c+d:y===\"item\"?u?u[d]:c+d:o[y.arg]});try{m[d]=l(a)}catch(y){if(y===me)return{fault:c+d,why:\"number\"};throw y}}return{values:m}}}var me=Symbol(\"A number that cannot be used\"),M=e=>e!==e?0:e;function Se(e){if(e!==e)throw me;return e}function ot(e){if(!Number.isFinite(e))throw me;return e}function Yt(e){if(!Number.isInteger(e))throw me;return e}function rt({params:e,locals:t,body:r},l){let a=new Float64Array(e.length+t.length),c=Q(r,e.length,l);return n=>(a.set(n),a.fill(0,e.length),ot(c(a)))}function Q(e,t,r){let l=e.map(a=>Zt(a,t,r));return a=>{for(let c of l){let n=c(a);if(n!==void 0)return n}}}function Zt(e,t,r){let l=a=>at(a,t,r);switch(e.op){case\"set\":{let a=l(e.value),c=t+e.index;return n=>{n[c]=a(n)}}case\"if\":{let a=l(e.condition),c=Q(e.then,t,r),n=Q(e.otherwise,t,r);return u=>a(u)?c(u):n(u)}case\"until\":{let a=l(e.condition),c=Q(e.body,t,r);return n=>{for(;!a(n);){let u=c(n);if(u!==void 0)return u}}}case\"repeat\":{let a=l(e.times),c=Q(e.body,t,r);return n=>{for(let u=M(a(n));u>=.5;u--){let o=c(n);if(o!==void 0)return o}}}case\"return\":return l(e.value)}}function at(e,t,r){let l=n=>at(n,t,r);switch(e.op){case\"const\":{let{value:n}=e;return()=>n}case\"true\":return()=>1;case\"false\":return()=>0;case\"param\":{let{index:n}=e;return u=>u[n]}case\"local\":{let n=t+e.index;return u=>u[n]}case\"number\":return l(e.value);case\"convert\":{let n=l(e.value),u=F[e.type];return o=>u(n(o))}case\"outer\":{let{index:n}=e;return()=>r.outer[n]}case\"checked\":{let n=l(e.value);return e.whole?u=>Yt(n(u)):u=>ot(n(u))}case\"call\":{let n=r.functions[e.index],u=e.args.map(l);return o=>n(u.map(b=>b(o)))}case\"not\":{let n=l(e.value);return u=>n(u)^1}case\"math\":{let n=l(e.value),u=pe[e.name],o=F[e.type??\"num\"];return b=>o(u(M(n(b))))}}let a=l(e.left),c=l(e.right);if(e.op===\"bits\"){let{name:n,type:u}=e;return o=>tt(n,u,a(o),c(o))}if(\"type\"in e&&e.type){let n=F[e.type],u=T(e.type);switch(e.op){case\"add\":return o=>n(M(a(o))+M(c(o)));case\"subtract\":return o=>n(M(a(o))-M(c(o)));case\"multiply\":return u?o=>n(Math.imul(a(o),c(o))):o=>n(M(a(o))*M(c(o)));case\"divide\":return o=>n(M(a(o))/M(c(o)));case\"mod\":return u?o=>n(Se(z(a(o),c(o)))):o=>n(z(M(a(o)),M(c(o))))}}switch(e.op){case\"add\":return n=>M(a(n))+M(c(n));case\"subtract\":return n=>M(a(n))-M(c(n));case\"multiply\":return n=>M(a(n))*M(c(n));case\"divide\":return n=>M(a(n))/M(c(n));case\"mod\":return n=>z(M(a(n)),M(c(n)));case\"lt\":return n=>Pe(a(n),c(n),(u,o)=>u<o);case\"gt\":return n=>Pe(a(n),c(n),(u,o)=>u>o);case\"equals\":return n=>Pe(a(n),c(n),(u,o)=>u===o);case\"and\":return n=>a(n)&c(n);case\"or\":return n=>a(n)|c(n)}}function Pe(e,t,r){return Se(e),Se(t),r(e,t)?1:0}var k=124,mt=125,U=127,S=64,p=32,L=33,G=34,ee=16,C=11,Qt=15,H=0,Fe=2,Oe=3,W=4,st=5,_e=12,Ue=13,X=27,N=65,ut=69,Xt=78,Le=106,Ne=113,Be=114,yt=97,ye=98,bt=99,Jt=100,it=102,qe=160,de=161,er=166,he=183,ve={abs:153,ceiling:155,floor:156,sqrt:159},tr={add:qe,subtract:de,multiply:162,divide:163},ct={lt:bt,gt:Jt,equals:yt},rr=187,nr=182,or=91,ft=92,lt={abs:139,ceiling:141,floor:142,sqrt:145},pt={add:146,subtract:147,multiply:148,divide:149},ar=71,Ge=72,dt=107,gt=115,sr=111,ur=112,ir={add:Le,subtract:dt,multiply:108},cr={i32:{lt:Ge,gt:74,equals:70},u32:{lt:73,gt:75,equals:70}},fr={and:Ne,or:Be,xor:gt,left:116},lr=153,xe=170,pr=171,mr=184,K={num:[],f32:[rr],i32:[he],u32:[mr],bool:[he]},Y={num:[],f32:[nr],i32:[xe],u32:[pr],bool:[xe]},yr=65536;function br({program:e,bindings:t}){let r=[],l=g=>g===\"num\"?k:g===\"f32\"?mt:U,a=(g,E,B)=>{let q=r.findIndex(s=>s.name===g);return q>=0?q:r.push({name:g,arity:E,apply:B})-1},c=[...e.functions,e],n=()=>c.map(g=>dr(g,l,a,E=>r.length+E));n();let u=n(),o=r.length+c.length-1,b=t.reduce((g,E)=>typeof E==\"object\"?Math.max(g,E.arg+1):g,0),m=4+b+e.outer,d=Array.from({length:e.outer},(g,E)=>E),y=[p,1,p,...f(m),he,qe],i=t.flatMap((g,E)=>[...g===\"index\"?y:g===\"item\"?[p,2,43,3,0]:[p,...f(4+g.arg)],...Y[e.params[E].type]]),w=(g,E)=>[p,...f(g),N,E,Le,L,...f(g)],A=xt([U],[...d.flatMap(g=>[p,...f(4+b+g),36,...f(1+g)]),Fe,S,Oe,S,p,...f(m),p,0,Xt,Ue,1,p,...f(m),36,0,p,3,...i,ee,...f(o),...K[e.result],57,3,0,...w(2,8),...w(3,8),...w(m,1),_e,0,C,C]),R=[be([k],[k]),be([k,k],[k]),...c.map(({params:g,result:E})=>be(g.map(({type:B})=>l(B)),[l(E)])),be([U,k,U,U,...Array(b+e.outer).fill(k)],[])];return{bytes:new Uint8Array([0,97,115,109,1,0,0,0,...D(1,R),...D(2,r.map(({name:g,arity:E})=>[...J(\"m\"),...J(g),0,E-1])),...D(3,[...c,\"map\"].map((g,E)=>f(2+E))),...D(5,[[0,1]]),...D(6,[[U,1,N,0,C],...d.map(()=>[k,1,..._(0),C])]),...D(7,[[...J(\"map\"),0,...f(o+1)],[...J(\"memory\"),2,0],[...J(\"at\"),3,0]]),...D(10,[...u,A])]),imports:Object.fromEntries(r.map(({name:g,apply:E})=>[g,E]))}}function dr({params:e,locals:t,body:r},l,a,c){let n=e.length,u=n+t.length,o=u+1,b=u+2,m=u+3,d=u+4,y=u+5,i=0,w=s=>{let x=h(s);return $(s)===\"f32\"?[...x,G,...f(m),p,...f(m),pt.subtract,...Ie(0),ft,W,S,H,C,p,...f(m)]:$(s)!==\"num\"?x:[...x,G,...f(u),p,...f(u),de,..._(0),ye,W,S,H,C,p,...f(u)]},A=s=>{let x=h(s);return ge(s)?x:$(s)===\"f32\"?[...x,L,...f(m),p,...f(m),...Ie(0),p,...f(m),p,...f(m),or,X]:[...x,L,...f(u),p,...f(u),..._(0),p,...f(u),p,...f(u),yt,X]},R=s=>[...A(s),...K[$(s)]];function h(s){switch(s.op){case\"const\":return s.type===\"f32\"?Ie(s.value):s.type===\"i32\"||s.type===\"u32\"?gr(s.value):_(s.value);case\"true\":return[N,1];case\"false\":return[N,0];case\"param\":return[p,...f(s.index)];case\"local\":return[p,...f(n+s.index)];case\"number\":return[...h(s.value),...T($(s))?[]:[he,...Y[$(s)]]];case\"convert\":return g(s.value,s.type);case\"outer\":return[35,...f(1+s.index)];case\"checked\":return[...w(s.value),...s.whole?$(s)===\"f32\"?[lt.floor,p,...f(m),ft,W,S,H,C,p,...f(m)]:[ve.floor,p,...f(u),ye,W,S,H,C,p,...f(u)]:[]];case\"call\":return[...s.args.flatMap(h),ee,...f(c(s.index))];case\"not\":return[...h(s.value),ut];case\"and\":return[...h(s.left),...h(s.right),Ne];case\"or\":return[...h(s.left),...h(s.right),Be];case\"add\":case\"subtract\":case\"multiply\":case\"divide\":return[...A(s.left),...A(s.right),T($(s))&&s.op!==\"divide\"?ir[s.op]:$(s)===\"f32\"?pt[s.op]:tr[s.op]];case\"mod\":{let x=$(s);return x===\"u32\"?[...h(s.left),...h(s.right),ur]:x===\"i32\"?[...h(s.left),...h(s.right),G,...f(d),sr,G,...f(y),p,...f(d),Le,p,...f(y),p,...f(y),N,0,ar,p,...f(y),p,...f(d),gt,N,0,Ge,Ne,X]:[...R(s.left),...R(s.right),ee,...f(a(\"mod\",2,z)),...Y[x]]}case\"bits\":return[...h(s.left),...h(s.right),s.name===\"right\"?s.type===\"i32\"?117:118:fr[s.name]];case\"math\":{let x=$(s);if(T(x))return[N,0,...h(s.value),G,...f(y),dt,p,...f(y),p,...f(y),N,0,Ge,X];let P=(x===\"f32\"?lt:ve)[s.name];return P!==void 0?[...A(s.value),P]:s.name===\"round\"?[...R(s.value),G,...f(o),ve.floor,G,...f(b),..._(1),qe,p,...f(b),p,...f(o),p,...f(b),de,..._(.5),it,X,p,...f(o),er,...Y[x]]:[...R(s.value),ee,...f(a(s.name,1,pe[s.name])),...Y[x]]}case\"lt\":case\"gt\":case\"equals\":{let x=$(s.left);if(T(x))return[...h(s.left),...h(s.right),cr[x][s.op]];let P=[...h(s.left),...K[x],...h(s.right),...K[x]];return ge(s.left)&&ge(s.right)?[...P,ct[s.op]]:[...P,L,...f(o),L,...f(u),p,...f(u),p,...f(u),ye,p,...f(o),p,...f(o),ye,Be,W,S,H,C,p,...f(u),p,...f(o),ct[s.op]]}}}function g(s,x){let P=$(s);return T(x)?T(P)?h(s):[...h(s),...K[P],G,...f(u),lr,..._(2**31),bt,W,U,p,...f(u),xe,st,p,...f(u),ee,...f(a(\"i32\",1,F.i32)),xe,C]:P===x?h(s):[...h(s),...K[P],...Y[x]]}let E=s=>s.flatMap(B);function B(s){switch(s.op){case\"set\":return[...h(s.value),L,...f(n+s.index)];case\"if\":return[...h(s.condition),W,S,...E(s.then),...s.otherwise.length?[st,...E(s.otherwise)]:[],C];case\"until\":return[Fe,S,Oe,S,...h(s.condition),Ue,1,...E(s.body),_e,0,C,C];case\"repeat\":{let x=y+1+i++;return[...A(s.times),L,...f(x),Fe,S,Oe,S,p,...f(x),..._(.5),it,ut,Ue,1,...E(s.body),p,...f(x),..._(1),de,L,...f(x),_e,0,C,C]}case\"return\":return[...w(s.value),Qt]}}let q=E(r);return xt([...t.map(l),k,k,k,mt,U,U,...Array(i).fill(k)],[...q,H])}function ht(e){let{bytes:t,imports:r}=br(e),{exports:l}=new WebAssembly.Instance(new WebAssembly.Module(t),{m:r}),a=l.memory,c=l.at,n=l.map;return({start:u,count:o,items:b,args:m,outer:d})=>{let y=o*8,i=Math.ceil((y*2-a.buffer.byteLength)/yr);if(i>0&&a.grow(i),e.bindings.includes(\"item\")){let w=new Float64Array(a.buffer,0,o);if(b)w.set(b);else for(let A=0;A<o;A++)w[A]=u+A}try{n(o,u,0,y,...m,...d)}catch(w){if(w instanceof WebAssembly.RuntimeError)return{fault:u+c.value,why:\"number\"};throw w}return{values:new Float64Array(a.buffer,y,o).slice()}}}function ge(e){return[\"const\",\"param\",\"number\",\"outer\",\"checked\",\"call\"].includes(e.op)?!0:e.op===\"convert\"?ge(e.value)||T(e.type):T($(e))?!0:e.op===\"math\"&&[\"abs\",\"floor\",\"ceiling\",\"round\"].includes(e.name)}function f(e){let t=[];do{let r=e&127;e>>>=7,t.push(e?r|128:r)}while(e);return t}var _=e=>[68,...new Uint8Array(new Float64Array([e]).buffer)],Ie=e=>[67,...new Uint8Array(new Float32Array([e]).buffer)];function gr(e){let t=[N];for(e|=0;;){let r=e&127;if(e>>=7,e===(r&64?-1:0))return[...t,r];t.push(r|128)}}var J=e=>{let t=[...e].map(r=>r.charCodeAt(0));return[...f(t.length),...t]},be=(e,t)=>[96,...f(e.length),...e,...f(t.length),...t];function xt(e,t){let r=[...f(e.length),...e.flatMap(l=>[1,l]),...t,C];return[...f(r.length),...r]}function D(e,t){if(t.length===0)return[];let r=[...f(t.length),...t.flat()];return[e,...f(r.length),...r]}function hr(){let e=new Map;return{async run({id:t,prepare:r,range:l}){let a=e.get(t);if(!a){if(!r)throw new Error(\"The kernel was not sent.\");a=xr(r.kernel,r.engine),e.set(t,a)}let c=performance.now(),n;try{n=await a.run(l)}catch(o){if(!(o instanceof I))throw o;n={failed:o.code,message:o.message}}let u={...n,engine:a.engine,ms:performance.now()-c};return\"values\"in u?Re(u,[u.values.buffer]):u}}}function xr(e,t){if(t===\"webgpu\")return{engine:\"webgpu\",run:et(e)};if(t!==\"js\")try{return{engine:\"wasm\",run:ht(e)}}catch(r){if(t===\"wasm\")throw new Error(`WebAssembly cannot be used here: ${String(r)}`)}return{engine:\"js\",run:nt(e)}}var wt=()=>ie(hr());wt();})();\n/*! Bundled license information:\n\ncomlink/dist/esm/comlink.mjs:\n  (**\n   * @license\n   * Copyright 2019 Google LLC\n   * SPDX-License-Identifier: Apache-2.0\n   *)\n*/\n";
+var worker_source_default = "\"use strict\";(()=>{var it=Symbol(\"Comlink.proxy\"),Ht=Symbol(\"Comlink.endpoint\"),zt=Symbol(\"Comlink.releaseProxy\"),ke=Symbol(\"Comlink.finalizer\"),pe=Symbol(\"Comlink.thrown\"),at=e=>typeof e==\"object\"&&e!==null||typeof e==\"function\",Kt={canHandle:e=>at(e)&&e[it],serialize(e){let{port1:t,port2:n}=new MessageChannel;return be(e,t),[n,[n]]},deserialize(e){return e.start(),Zt(e)}},Yt={canHandle:e=>at(e)&&pe in e,serialize({value:e}){let t;return e instanceof Error?t={isError:!0,value:{message:e.message,name:e.name,stack:e.stack}}:t={isError:!1,value:e},[t,[]]},deserialize(e){throw e.isError?Object.assign(new Error(e.value.message),e.value):e.value}},ut=new Map([[\"proxy\",Kt],[\"throw\",Yt]]);function Xt(e,t){for(let n of e)if(t===n||n===\"*\"||n instanceof RegExp&&n.test(t))return!0;return!1}function be(e,t=globalThis,n=[\"*\"]){t.addEventListener(\"message\",function s(i){if(!i||!i.data)return;if(!Xt(n,i.origin)){console.warn(`Invalid origin '${i.origin}' for comlink proxy`);return}let{id:a,type:r,path:u}=Object.assign({path:[]},i.data),o=(i.data.argumentList||[]).map(j),l;try{let m=u.slice(0,-1).reduce((h,c)=>h[c],e),d=u.reduce((h,c)=>h[c],e);switch(r){case\"GET\":l=d;break;case\"SET\":m[u.slice(-1)[0]]=j(i.data.value),l=!0;break;case\"APPLY\":l=d.apply(m,o);break;case\"CONSTRUCT\":{let h=new d(...o);l=nn(h)}break;case\"ENDPOINT\":{let{port1:h,port2:c}=new MessageChannel;be(e,c),l=Se(h,[h])}break;case\"RELEASE\":l=void 0;break;default:return}}catch(m){l={value:m,[pe]:0}}Promise.resolve(l).catch(m=>({value:m,[pe]:0})).then(m=>{let[d,h]=he(m);t.postMessage(Object.assign(Object.assign({},d),{id:a}),h),r===\"RELEASE\"&&(t.removeEventListener(\"message\",s),ct(t),ke in e&&typeof e[ke]==\"function\"&&e[ke]())}).catch(m=>{let[d,h]=he({value:new TypeError(\"Unserializable return value\"),[pe]:0});t.postMessage(Object.assign(Object.assign({},d),{id:a}),h)})}),t.start&&t.start()}function Qt(e){return e.constructor.name===\"MessagePort\"}function ct(e){Qt(e)&&e.close()}function Zt(e,t){let n=new Map;return e.addEventListener(\"message\",function(i){let{data:a}=i;if(!a||!a.id)return;let r=n.get(a.id);if(r)try{r(a)}finally{n.delete(a.id)}}),ve(e,n,[],t)}function fe(e){if(e)throw new Error(\"Proxy has been released and is not useable\")}function lt(e){return K(e,new Map,{type:\"RELEASE\"}).then(()=>{ct(e)})}var me=new WeakMap,de=\"FinalizationRegistry\"in globalThis&&new FinalizationRegistry(e=>{let t=(me.get(e)||0)-1;me.set(e,t),t===0&&lt(e)});function Jt(e,t){let n=(me.get(t)||0)+1;me.set(t,n),de&&de.register(e,t,e)}function en(e){de&&de.unregister(e)}function ve(e,t,n=[],s=function(){}){let i=!1,a=new Proxy(s,{get(r,u){if(fe(i),u===zt)return()=>{en(a),lt(e),t.clear(),i=!0};if(u===\"then\"){if(n.length===0)return{then:()=>a};let o=K(e,t,{type:\"GET\",path:n.map(l=>l.toString())}).then(j);return o.then.bind(o)}return ve(e,t,[...n,u])},set(r,u,o){fe(i);let[l,m]=he(o);return K(e,t,{type:\"SET\",path:[...n,u].map(d=>d.toString()),value:l},m).then(j)},apply(r,u,o){fe(i);let l=n[n.length-1];if(l===Ht)return K(e,t,{type:\"ENDPOINT\"}).then(j);if(l===\"bind\")return ve(e,t,n.slice(0,-1));let[m,d]=st(o);return K(e,t,{type:\"APPLY\",path:n.map(h=>h.toString()),argumentList:m},d).then(j)},construct(r,u){fe(i);let[o,l]=st(u);return K(e,t,{type:\"CONSTRUCT\",path:n.map(m=>m.toString()),argumentList:o},l).then(j)}});return Jt(a,e),a}function tn(e){return Array.prototype.concat.apply([],e)}function st(e){let t=e.map(he);return[t.map(n=>n[0]),tn(t.map(n=>n[1]))]}var ft=new WeakMap;function Se(e,t){return ft.set(e,t),e}function nn(e){return Object.assign(e,{[it]:!0})}function he(e){for(let[t,n]of ut)if(n.canHandle(e)){let[s,i]=n.serialize(e);return[{type:\"HANDLER\",name:t,value:s},i]}return[{type:\"RAW\",value:e},ft.get(e)||[]]}function j(e){switch(e.type){case\"HANDLER\":return ut.get(e.name).deserialize(e.value);case\"RAW\":return e.value}}function K(e,t,n,s){return new Promise(i=>{let a=rn();t.set(a,i),e.start&&e.start(),e.postMessage(Object.assign({id:a},n),s)})}function rn(){return new Array(4).fill(0).map(()=>Math.floor(Math.random()*Number.MAX_SAFE_INTEGER).toString(16)).join(\"-\")}var C=e=>e===\"i32\"||e===\"u32\";var G=e=>\"language\"in e;function $(e){switch(e.op){case\"param\":case\"local\":case\"call\":case\"convert\":case\"bits\":return e.type;case\"true\":case\"false\":case\"lt\":case\"gt\":case\"equals\":case\"and\":case\"or\":case\"not\":return\"bool\";case\"outer\":return\"num\";case\"checked\":return $(e.value);default:return e.type??\"num\"}}var ye=class extends Error{constructor(n,s,i={}){super(s);this.code=n;this.place=i;this.name=\"ComputeError\"}};var Y={i32:127,i64:126,f32:125,f64:124},Ne={num:\"f64\",f32:\"f32\",i32:\"i32\",u32:\"i32\",bool:\"i32\"},X=(e,t)=>`(${e.join(\", \")}) -> ${t||\"nothing\"}`,S=e=>e!==void 0&&\"items\"in e;function w(e,t){return new ye(\"COMPILE\",t===void 0?e:`Line ${t}: ${e}`,t===void 0?{}:{line:t})}var ge=new Map;function te(e,t,n){n.split(\" \").forEach((s,i)=>ge.set(t+s,[e+i]))}for(let[e,t,n]of[[\"i32\",69,103],[\"i64\",80,121]])te(t,`${e}.`,\"eqz eq ne lt_s lt_u gt_s gt_u le_s le_u ge_s ge_u\"),te(n,`${e}.`,\"clz ctz popcnt add sub mul div_s div_u rem_s rem_u and or xor shl shr_s shr_u rotl rotr\");for(let[e,t,n]of[[\"f32\",91,139],[\"f64\",97,153]])te(t,`${e}.`,\"eq ne lt gt le ge\"),te(n,`${e}.`,\"abs neg ceil floor trunc nearest sqrt add sub mul div min max copysign\");te(167,\"\",\"i32.wrap_i64 i32.trunc_f32_s i32.trunc_f32_u i32.trunc_f64_s i32.trunc_f64_u i64.extend_i32_s i64.extend_i32_u i64.trunc_f32_s i64.trunc_f32_u i64.trunc_f64_s i64.trunc_f64_u f32.convert_i32_s f32.convert_i32_u f32.convert_i64_s f32.convert_i64_u f32.demote_f64 f64.convert_i32_s f64.convert_i32_u f64.convert_i64_s f64.convert_i64_u f64.promote_f32 i32.reinterpret_f32 i64.reinterpret_f64 f32.reinterpret_i32 f64.reinterpret_i64 i32.extend8_s i32.extend16_s i64.extend8_s i64.extend16_s i64.extend32_s\");[\"i32\",\"i64\"].forEach((e,t)=>[\"f32_s\",\"f32_u\",\"f64_s\",\"f64_u\"].forEach((n,s)=>ge.set(`${e}.trunc_sat_${n}`,[252,t*4+s])));for(let[e,t]of[[\"unreachable\",0],[\"nop\",1],[\"return\",15],[\"drop\",26],[\"select\",27]])ge.set(e,[t]);var pt={br:12,br_if:13,call:16,\"local.get\":32,\"local.set\":33,\"local.tee\":34},Pe={block:2,loop:3,if:4},mt=5,on=11,sn=64,an=14,un=500;function dt(e){let t=cn(e),[n]=t;t.length===1&&S(n)&&R(n.items[0])===\"module\"&&(t=n.items.slice(1));let s=t.map(a=>{if(!S(a)||R(a.items[0])!==\"func\"){let r=S(a)?R(a.items[0])??\"(\":a.text;throw w(`Only (func \\u2026) can stand here, not ${r}.`,a.line)}return ln(a)}),i=bt(s.map(({made:a})=>a),\"function\");for(let{made:a,body:r,locals:u}of s)new Fe(a,u,i).run(r);return s.map(({made:a})=>a)}function cn(e){let t=[],n=[],s=1,i=/\\(;|;;[^\\n]*|[()]|\"(?:[^\"\\\\\\n]|\\\\.)*\"|\\n|[^\\S\\n]+|[^\\s()\";]+|./gu;for(let r=i.exec(e);r;r=i.exec(e)){let[u]=r;if(u===`\n`)s++;else if(u===\"(;\"){let o=s,l=1;for(;l>0;){let m=/\\(;|;\\)|\\n/gu;m.lastIndex=i.lastIndex;let d=m.exec(e);if(!d)throw w(\"This comment has no end.\",o);d[0]===`\n`?s++:l+=d[0]===\"(;\"?1:-1,i.lastIndex=m.lastIndex}}else if(u===\"(\"){let o={items:[],line:s};if((n.at(-1)?.items??t).push(o),n.push(o),n.length>un)throw w(\"The brackets are nested too deeply.\",s)}else if(u===\")\"){if(!n.pop())throw w(\"This ) has no (.\",s)}else/^(?:\\s|;;)/u.test(u)||(n.at(-1)?.items??t).push({text:u,line:s})}let a=n.at(-1);if(a)throw w(\"This ( has no ).\",a.line);return t}var R=e=>e&&\"text\"in e?e.text:void 0;function ht(e){let t=R(e);if(t!==void 0&&Object.hasOwn(Y,t))return t;throw w(`A type must be i32, i64, f32 or f64, not ${t??\"(\"}.`,e.line)}function bt(e,t){let n=new Map;return e.forEach(({name:s,line:i},a)=>{if(s!==void 0){if(n.has(s))throw w(`There are two of the ${t} ${s}.`,i);n.set(s,a)}}),n}function ln({items:e,line:t}){let n=e.slice(1),s={name:void 0,line:t,params:[],results:[],locals:[],code:[],lines:[]};R(n[0])?.startsWith(\"$\")&&(s.name=R(n.shift()));let i=[],a=[\"export\",\"param\",\"result\",\"local\"],r=0;for(;S(n[0]);n.shift()){let[u,...o]=n[0].items,l=a.indexOf(R(u)??\"\");if(l<0)break;if(l<r)throw w(`(${a[l]} \\u2026) must come before (${a[r]} \\u2026).`,n[0].line);if(r=l,l===0)continue;let m=l!==2&&R(o[0])?.startsWith(\"$\")?R(o.shift()):void 0;if(m!==void 0&&o.length!==1)throw w(`${m} needs one type.`,n[0].line);let d=o.map(ht);(l===1?s.params:l===2?s.results:s.locals).push(...d),l!==2&&i.push(...d.map(()=>({name:m,line:n[0].line})))}return{made:s,body:n,locals:bt(i,\"local variable\")}}var Fe=class{constructor(t,n,s){this.made=t;this.locals=n;this.functions=s;this.labels=[];this.items=[];this.at=0}run(t){this.sequence(t,this.made.line)}emit(t,...n){this.made.lines.push({at:this.made.code.length,line:t});for(let s of n)this.made.code.push(s)}sequence(t,n){let s=[this.items,this.at];[this.items,this.at]=[t,0];let i=[];for(;this.at<t.length;){let r=t[this.at++];if(S(r)){this.folded(r);continue}let{text:u}=r;if(Object.hasOwn(Pe,u))this.begin(r),i.push({line:r.line,canElse:u===\"if\"});else if(u===\"else\"||u===\"end\"){let o=i.at(-1);if(!o||u===\"else\"&&!o.canElse)throw w(`This ${u} belongs to no block.`,r.line);if(R(t[this.at])?.startsWith(\"$\")&&R(t[this.at++])!==this.labels.at(-1))throw w(`This ${u} names another block.`,r.line);u===\"else\"?(o.canElse=!1,this.emit(r.line,mt)):(i.pop(),this.finish(r.line))}else this.plain(r,[])}let a=i.at(-1);if(a)throw w(\"This block has no end.\",a.line??n);[this.items,this.at]=s}begin(t){this.labels.push(R(this.items[this.at])?.startsWith(\"$\")?R(this.items[this.at++]):void 0);let n=sn,s=this.items[this.at];if(S(s)&&R(s.items[0])===\"result\"){if(s.items.length!==2)throw w(\"A block has one result at most.\",s.line);n=Y[ht(s.items[1])],this.at++}this.emit(t.line,Pe[t.text],n)}finish(t){this.labels.pop(),this.emit(t,on)}folded(t){let[n,...s]=t.items;if(!n||S(n))throw w(\"An instruction must stand after (.\",t.line);if(!Object.hasOwn(Pe,n.text)){let a=s.filter(S),r=s.findIndex(S);if(r>=0&&s.slice(r).some(u=>!S(u)))throw w(`What ${n.text} works on must be in brackets.`,t.line);this.plain(n,a,s.filter(u=>!S(u)));return}let i=[this.items,this.at];if([this.items,this.at]=[s,0],n.text!==\"if\")this.begin(n),this.sequence(s.slice(this.at),t.line);else{let a=(m,d)=>S(m)&&R(m.items[0])===d,r=s.findIndex(m=>a(m,\"then\"));if(r<0)throw w(\"This if has no (then \\u2026).\",t.line);let u=R(s[0])?.startsWith(\"$\")?1:0,o=u+(s[u]&&a(s[u],\"result\")?1:0);this.sequence(s.slice(o,r),t.line),this.begin(n);let l=s[r+1];if(s.length>r+2||l&&!a(l,\"else\"))throw w(\"After (then \\u2026) there can only be one (else \\u2026).\",t.line);this.sequence(s[r].items.slice(1),t.line),l&&(this.emit(l.line,mt),this.sequence(l.items.slice(1),l.line))}this.finish(t.line),[this.items,this.at]=i}plain({text:t,line:n},s,i){let a=()=>{let o=i?i.shift():this.items[this.at++];if(!o||S(o))throw w(`Something is missing after ${t}.`,n);return o},r,u=ge.get(t);if(u)r=u;else if(Object.hasOwn(pt,t))r=[pt[t],...Oe(this.index(t,a()))];else if(t===\"br_table\"){let o=m=>/^(?:\\$|\\d)/u.test(R(m)??\"\"),l=[this.index(\"br\",a())];for(;o(i?i[0]:this.items[this.at]);)l.push(this.index(\"br\",a()));r=[an,...Oe(l.length-1),...l.flatMap(Oe)]}else if(/^[if](?:32|64)\\.const$/u.test(t))r=fn(t.slice(0,3),a());else throw w(`${t} cannot be used here.`,n);if(i?.length)throw w(`${i[0].text} cannot stand after ${t}.`,n);for(let o of s)this.folded(o);this.emit(n,...r)}index(t,{text:n,line:s}){if(/^\\d+$/u.test(n))return Number(n)>>>0;let i=t===\"call\"?this.functions.get(n):t.startsWith(\"local\")?this.locals.get(n):this.labels.includes(n)?this.labels.length-1-this.labels.lastIndexOf(n):void 0;if(i===void 0)throw w(`There is no ${n} here.`,s);return i}};function fn(e,{text:t,line:n}){let s=t.replace(/(?<=[\\da-f])_(?=[\\da-f])/giu,\"\"),i=()=>w(`${t} is not a number of the type ${e}.`,n);if(e===\"i32\"||e===\"i64\"){let l=/^([+-]?)(\\d+|0x[\\da-f]+)$/iu.exec(s);if(!l)throw i();let m=e===\"i32\"?32:64,d=BigInt(l[2])*(l[1]===\"-\"?-1n:1n);if(d<-(1n<<BigInt(m-1))||d>=1n<<BigInt(m))throw i();return[e===\"i32\"?65:66,...pn(BigInt.asIntN(m,d))]}let a=/^([+-]?)(inf|nan)$/u.exec(s);if(!a&&!/^[+-]?(?:\\d+\\.?\\d*(?:e[+-]?\\d+)?|0x[\\da-f]+)$/iu.test(s))throw i();let r=a?a[2]===\"inf\"?1/0:NaN:Number(s.replace(/^[+-]/u,\"\")),u=s.startsWith(\"-\")?-r:r,o=e===\"f32\"?new Uint8Array(Float32Array.of(u).buffer):new Uint8Array(Float64Array.of(u).buffer);if(!a&&!Number.isFinite(e===\"f32\"?Math.fround(u):u))throw i();return[e===\"f32\"?67:68,...o]}function Oe(e){let t=[];do{let n=e&127;e>>>=7,t.push(e?n|128:n)}while(e);return t}function pn(e){let t=[];for(;;){let n=Number(e&127n);if(e>>=7n,e===(n&64?-1n:0n))return[...t,n];t.push(n|128)}}var gt={num:\"f32\",f32:\"f32\",i32:\"i32\",u32:\"u32\",bool:\"bool\"},yt=\"compute_\";function xt(e,t){let n=mn(e),s=o=>n[o]?.text;n.forEach(({text:o,line:l},m)=>{if(o===\"@\")throw w(\"Attributes (@\\u2026) cannot be used here.\",l);if([\"enable\",\"requires\",\"diagnostic\",\"override\"].includes(o))throw w(`${o} cannot be used here.`,l);if(o.startsWith(yt))throw w(`Names cannot begin with ${yt}.`,l);if(o===\"var\"&&s(m+1)===\"<\"&&![\"private\",\"function\"].includes(s(m+2)??\"\"))throw w(`Memory of the kind ${s(m+2)} cannot be used here.`,l)});let i,a=\"\",r=\"\",u=0;for(let o=0;o<n.length;o++){let{text:l,line:m}=n[o],d=()=>{let h=n.findIndex((c,g)=>g>o&&c.text===\"{\");if(h<0)throw w(`This ${l} has no {.`,m);return h};if(l===\"fn\"){let h=d(),c=o+2;for(let g=0;c<h;c++)if(s(c)===\"(\")g++;else if(s(c)===\")\"&&--g===0)break;a=s(c+1)===\"->\"?n.slice(c+2,h).map(g=>g.text).join(\"\"):\"\",s(o+1)===\"kernel\"&&(i={params:n.slice(o+3,c).map(_=>_.text).join(\" \").split(\" , \").join(\",\").split(\",\").map(_=>_.split(\":\")[1]?.trim()??\"\").filter(Boolean),result:a})}else if(l===\"loop\"||l===\"while\"||l===\"for\"){let{at:h}=n[d()];r+=`${e.slice(u,h+1)} if (${t}) { return${a?` ${a}()`:\"\"}; }`,u=h+1}}if(!i)throw w(\"There is no fn kernel.\");return{...i,code:r+e.slice(u)}}function mn(e){let t=[],n=1,s=/\\/\\*|\\/\\/[^\\n]*|\\n|[^\\S\\n]+|[\\p{L}_][\\p{L}\\p{N}_]*|[\\d.][\\w.]*|->|./gu;for(let i=s.exec(e);i;i=s.exec(e)){let[a]=i;if(a===`\n`)n++;else if(a===\"/*\"){let r=n;for(let u=1;u>0;){let o=/\\/\\*|\\*\\/|\\n/gu;o.lastIndex=s.lastIndex;let l=o.exec(e);if(!l)throw w(\"This comment has no end.\",r);l[0]===`\n`?n++:u+=l[0]===\"/*\"?1:-1,s.lastIndex=o.lastIndex}}else/^(?:\\s|\\/\\/)/u.test(a)||t.push({text:a,at:i.index,line:n})}return t}var dn=1e5,Le=64,hn=`\nstruct compute_Span { start: u32, count: u32 }\n@group(0) @binding(0) var<uniform> compute_span: compute_Span;\n@group(0) @binding(1) var<storage, read> compute_args: array<u32>;\n@group(0) @binding(2) var<storage, read> compute_items: array<u32>;\n@group(0) @binding(3) var<storage, read_write> compute_results: array<u32>;\n@group(0) @binding(4) var<storage, read_write> compute_faults: array<atomic<u32>, 2>;\nvar<private> compute_failed: u32;\nvar<private> compute_rounds: u32;\nfn compute_stop(why: u32) { if (compute_failed == 0u) { compute_failed = why; } }\nfn compute_tired() -> bool {\n  compute_rounds += 1u;\n  if (compute_rounds > ${dn}u) { compute_stop(2u); }\n  return compute_failed != 0u;\n}\n`,bn=`\nfn ok(x: f32) -> f32 { if ((bitcast<u32>(x) & 0x7f800000u) == 0x7f800000u) { compute_stop(1u); } return x; }\nfn whole(x: f32) -> f32 { if (floor(ok(x)) != x) { compute_stop(1u); } return x; }\n// A constant that went through a function is no constant any more, so sums of them are not worked out early.\nfn k(x: f32) -> f32 { return x; }\nfn ki(x: i32) -> i32 { return x; }\nfn ku(x: u32) -> u32 { return x; }\nfn lt(a: f32, b: f32) -> bool { return ok(a) < ok(b); }\nfn gt(a: f32, b: f32) -> bool { return ok(a) > ok(b); }\nfn equals(a: f32, b: f32) -> bool { return ok(a) == ok(b); }\n// A quotient may be a little off, which matters before rounding down. If a whole one fits, it is the right one.\nfn divide(a: f32, b: f32) -> f32 {\n  if (ok(b) == 0f) { compute_stop(1u); return 0f; }\n  let q = a / b;\n  let near = round(q);\n  return select(q, near, near * b == a);\n}\nfn modulo(a: f32, b: f32) -> f32 {\n  var rest = ok(a) - b * floor(divide(a, b));\n  if (b > 0f) {\n    if (rest < 0f) { rest += b; }\n    if (rest >= b) { rest -= b; }\n  } else {\n    if (rest > 0f) { rest += b; }\n    if (rest <= b) { rest -= b; }\n  }\n  return rest;\n}\nfn moduloi(a: i32, b: i32) -> i32 {\n  if (b == 0) { compute_stop(1u); return 0; }\n  let rest = a % b;\n  return select(rest, rest + b, rest != 0 && (rest ^ b) < 0);\n}\nfn modulou(a: u32, b: u32) -> u32 { if (b == 0u) { compute_stop(1u); return 0u; } return a % b; }\n// Cuts off the fraction and wraps around. A number this large is a multiple of 256, so nothing is rounded.\nfn integer(x: f32) -> i32 {\n  let cut = trunc(ok(x));\n  if (abs(cut) < 2147483648f) { return i32(cut); }\n  return bitcast<i32>(u32(cut - floor(cut * 2.3283064365386963e-10f) * 4294967296f));\n}\nfn halves(x: f32) -> f32 { let low = floor(ok(x)); return select(low, low + 1f, x - low >= 0.5f); }\nfn root(x: f32) -> f32 { if (ok(x) < 0f) { compute_stop(1u); return 0f; } return sqrt(x); }\nfn ln(x: f32) -> f32 { if (ok(x) <= 0f) { compute_stop(1u); return 0f; } return log(x); }\n// Sine of x degrees and some quarter turns, exact at every quarter.\nfn wave(x: f32, quarters: f32) -> f32 {\n  let q = round(ok(x) / 90f);\n  let rest = (x - q * 90f) * 0.017453292f;\n  let turn = q + quarters - 4f * floor((q + quarters) * 0.25f);\n  let size = select(sin(rest), cos(rest), turn == 1f || turn == 3f);\n  return select(size, -size, turn >= 2f);\n}\nfn unit(x: f32) -> f32 { if (abs(ok(x)) > 1f) { compute_stop(1u); return 0f; } return x; }\n`,yn={abs:e=>`abs(${e})`,floor:e=>`floor(ok(${e}))`,ceiling:e=>`ceil(ok(${e}))`,round:e=>`halves(${e})`,sqrt:e=>`root(${e})`,sin:e=>`wave(${e}, 0f)`,cos:e=>`wave(${e}, 1f)`,tan:e=>`divide(wave(${e}, 0f), wave(${e}, 1f))`,asin:e=>`(asin(unit(${e})) * 57.29578f)`,acos:e=>`(acos(unit(${e})) * 57.29578f)`,atan:e=>`(atan(ok(${e})) * 57.29578f)`,ln:e=>`ln(${e})`,log:e=>`(ln(${e}) * 0.4342945f)`,\"e ^\":e=>`ok(exp(ok(${e})))`,\"10 ^\":e=>`ok(pow(10f, ok(${e})))`},gn={lt:\"<\",gt:\">\",equals:\"==\"},xn={and:\"&\",or:\"|\",xor:\"^\"},wn={add:\"+\",subtract:\"-\",multiply:\"*\"},O=e=>gt[e],En=e=>`${O(e)}()`;function Et({program:e,bindings:t}){let n=t.map((i,a)=>{let r=e.params[a].type;if(i===\"index\")return`${O(r)}(compute_span.start + id.x)`;let u=i===\"item\"?\"compute_items[id.x]\":`compute_args[${i.arg}]`;return r===\"bool\"?`(${u} != 0u)`:`bitcast<${O(r)}>(${u})`}),s=t.filter(i=>typeof i==\"object\").length;return`${G(e)?_n(e):`${bn}\n${e.functions.map((i,a)=>wt(`f${a}`,i,s)).join(`\n`)}\n${wt(\"kernel\",e,s)}`}\n${hn}\n@compute @workgroup_size(${Le})\nfn compute_main(@builtin(global_invocation_id) id: vec3<u32>) {\n  if (id.x >= compute_span.count) { return; }\n  let result = kernel(${n.join(\", \")});\n  let bits = ${e.result===\"bool\"?\"u32(result)\":\"bitcast<u32>(result)\"};\n  compute_results[id.x] = bits;${O(e.result)===\"f32\"?`\n  if ((bits & 0x7f800000u) == 0x7f800000u) { compute_stop(1u); }`:\"\"}\n  if (compute_failed != 0u) { atomicMin(&compute_faults[compute_failed - 1u], id.x); }\n}\n`}function _n({source:e,params:t,result:n}){let s=xt(e,\"compute_tired()\"),i=X(s.params,s.result),a=X(t.map(({type:r})=>O(r)),O(n));if(i!==a)throw w(`kernel is ${i}, but the definition of the function needs ${a}.`);return s.code}function wt(e,{params:t,locals:n,result:s,body:i},a){let r=0,u=c=>[\"num\",\"f32\"].includes($(c))?`ok(${o(c)})`:o(c);function o(c){switch(c.op){case\"const\":return C($(c))?`${c.type===\"i32\"?\"ki(i32\":\"ku(u32\"}(${c.value}))`:`k(${$n(c.value)})`;case\"true\":case\"false\":return c.op;case\"param\":return`p${c.index}`;case\"local\":return`v${c.index}`;case\"outer\":return`bitcast<f32>(compute_args[${a+c.index}])`;case\"number\":return`${O($(c))}(${o(c.value)})`;case\"convert\":return l(c.value,c.type);case\"bits\":return m(c);case\"checked\":return`${c.whole?\"whole\":\"ok\"}(${o(c.value)})`;case\"call\":return`f${c.index}(${c.args.map(o).join(\", \")})`;case\"not\":return`!(${o(c.value)})`;case\"and\":return`(${o(c.left)} & ${o(c.right)})`;case\"or\":return`(${o(c.left)} | ${o(c.right)})`;case\"add\":case\"subtract\":case\"multiply\":return`(${o(c.left)} ${wn[c.op]} ${o(c.right)})`;case\"divide\":return`divide(${o(c.left)}, ${o(c.right)})`;case\"mod\":return`modulo${$(c)===\"i32\"?\"i\":$(c)===\"u32\"?\"u\":\"\"}(${o(c.left)}, ${o(c.right)})`;case\"math\":return C($(c))?`abs(${o(c.value)})`:yn[c.name](o(c.value));case\"lt\":case\"gt\":case\"equals\":return C($(c.left))?`(${o(c.left)} ${gn[c.op]} ${o(c.right)})`:`${c.op}(${o(c.left)}, ${o(c.right)})`}}function l(c,g){let _=$(c),b=o(c);return O(_)===O(g)?b:g===\"num\"||g===\"f32\"?`f32(${b})`:C(_)?`bitcast<${g}>(${b})`:g===\"i32\"?`integer(${b})`:`bitcast<u32>(integer(${b}))`}function m({name:c,type:g,left:_,right:b}){if(c===\"left\"||c===\"right\"){let v=g===\"i32\"?`bitcast<u32>(${o(b)})`:o(b);return`(${o(_)} ${c===\"left\"?\"<<\":\">>\"} (${v} & 31u))`}return`(${o(_)} ${xn[c]} ${o(b)})`}let d=c=>c.map(h).join(`\n`);function h(c){switch(c.op){case\"set\":return`v${c.index} = ${o(c.value)};`;case\"if\":return`if (${o(c.condition)}) {\n${d(c.then)}\n} else {\n${d(c.otherwise)}\n}`;case\"until\":return`loop {\nif (${o(c.condition)}) { break; }\nif (compute_tired()) { break; }\n${d(c.body)}\n}`;case\"repeat\":{let g=`r${r++}`;return`var ${g} = ok(${o(c.times)});\nloop {\nif (${g} < 0.5f) { break; }\nif (compute_tired()) { break; }\n${g} -= 1f;\n${d(c.body)}\n}`}case\"return\":return`return ${u(c.value)};`}}return`fn ${e}(${t.map(({type:c},g)=>`p${g}: ${O(c)}`).join(\", \")}) -> ${O(s)} {\n${n.map((c,g)=>`var v${g}: ${O(c)};`).join(`\n`)}\n${d(i)}\nreturn ${En(s)};\n}`}var $n=e=>`${Math.fround(e)}f`;var N=class extends Error{constructor(n,s){super(s);this.code=n}},xe=4294967295,we=8,Ee;function Tn(){return Ee??(Ee=An().then(e=>(e.lost.then(()=>{Ee=void 0}),e),e=>{throw Ee=void 0,e})),Ee}async function An(){let t=await globalThis.navigator?.gpu?.requestAdapter({powerPreference:\"high-performance\"});if(!t)throw new N(\"UNAVAILABLE\",\"WebGPU cannot be used here.\");try{return await t.requestDevice()}catch(n){throw new N(\"UNAVAILABLE\",`WebGPU cannot be used here: ${We(n)}`)}}function $t(e){let t=Et(e),n;return async s=>{if(s.count===0)return{values:new Float64Array(0)};let i=await Tn();try{return n?.device!==i&&(n=await Rn(i,t,G(e.program)?e.program.source.split(`\n`).length:0)),await In(n,e,s)}catch(a){throw await Mn(i)?new N(\"DEVICE_LOST\",\"The GPU was lost in the middle of the task. Starting it again may work.\"):a instanceof N?a:new N(\"UNAVAILABLE\",`WebGPU failed: ${We(a)}`)}}}async function Rn(e,t,n){let s=e.createBindGroupLayout({entries:[\"uniform\",\"read-only-storage\",\"read-only-storage\",\"storage\",\"storage\"].map((a,r)=>({binding:r,visibility:GPUShaderStage.COMPUTE,buffer:{type:a}}))}),i=e.createShaderModule({code:t});try{let a=await e.createComputePipelineAsync({layout:e.createPipelineLayout({bindGroupLayouts:[s]}),compute:{module:i,entryPoint:\"compute_main\"}});return{device:e,layout:s,pipeline:a}}catch(a){let{messages:r}=await i.getCompilationInfo(),u=r.find(({type:o})=>o===\"error\");throw new N(\"COMPILE\",`${u&&u.lineNum<=n?`Line ${u.lineNum}`:\"The GPU does not take the function\"}: ${u?.message??We(a)}`)}}async function In({device:e,layout:t,pipeline:n},s,{start:i,count:a,items:r,args:u,outer:o}){let l=[],m=(_,b)=>{let v=typeof b==\"number\"?b:Math.max(4,b.byteLength),x=e.createBuffer({size:v,usage:_|GPUBufferUsage.COPY_DST});return l.push(x),typeof b!=\"number\"&&e.queue.writeBuffer(x,0,b),x},{STORAGE:d,UNIFORM:h,COPY_SRC:c,MAP_READ:g}=GPUBufferUsage;try{e.pushErrorScope(\"validation\"),e.pushErrorScope(\"out-of-memory\");let{program:{params:_,result:b},bindings:v}=s,x=_[v.indexOf(\"item\")]?.type,A=x?_t(r??Array.from({length:a},(F,ee)=>i+ee),()=>x):new Uint32Array(0),ue=_.filter((F,ee)=>typeof v[ee]==\"object\").map(({type:F})=>F),f=m(d|c,a*4),E=m(d|c,Uint32Array.of(xe,xe)),M=m(g,we+a*4),Vt=[m(h,Uint32Array.of(i,a)),m(d,_t([...u,...o],F=>ue[F]??\"num\")),m(d,A),f,E],ce=e.createCommandEncoder(),le=ce.beginComputePass();le.setPipeline(n),le.setBindGroup(0,e.createBindGroup({layout:t,entries:Vt.map((F,ee)=>({binding:ee,resource:{buffer:F}}))})),le.dispatchWorkgroups(Math.ceil(a/Le)),le.end(),ce.copyBufferToBuffer(E,0,M,0,we),ce.copyBufferToBuffer(f,0,M,we,a*4),e.queue.submit([ce.finish()]);let[Dt,...jt]=await Promise.all([M.mapAsync(GPUMapMode.READ).then(()=>{},F=>F),e.popErrorScope(),e.popErrorScope()]),rt=jt.find(F=>F)??Dt;if(rt)throw new Error(rt.message);let ot=M.getMappedRange(),[Ce,Me]=new Uint32Array(ot,0,2);return Ce!==xe||Me!==xe?{fault:i+Math.min(Ce,Me),why:Ce<Me?\"number\":\"rounds\"}:{values:Float64Array.from(new Cn[b](ot,we,a))}}finally{for(let _ of l)_.destroy()}}var Cn={num:Float32Array,f32:Float32Array,i32:Int32Array,u32:Uint32Array,bool:Uint32Array};function _t(e,t){let n=new Uint32Array(e.length),s={num:new Float32Array(n.buffer),i32:new Int32Array(n.buffer),u32:n};for(let i=0;i<e.length;i++){let a=t(i);s[a===\"f32\"?\"num\":a===\"bool\"?\"u32\":a][i]=e[i]}return n}function Mn(e){return Promise.race([e.lost.then(()=>!0),new Promise(t=>{setTimeout(()=>t(!1),100)})])}var We=e=>e instanceof Error?e.message:String(e);function Q(e,t){let n=e%t;return n/t<0?n+t:n}var Ue=e=>Math.PI*e/180,Be=e=>Math.round(e*1e10)/1e10,_e={abs:Math.abs,floor:Math.floor,ceiling:Math.ceil,sqrt:Math.sqrt,round:Math.round,sin:e=>Be(Math.sin(Ue(e))),cos:e=>Be(Math.cos(Ue(e))),tan:e=>{let t=e%360;return t===90||t===-270?1/0:t===-90||t===270?-1/0:Be(Math.tan(Ue(t)))},asin:e=>Math.asin(e)*180/Math.PI,acos:e=>Math.acos(e)*180/Math.PI,atan:e=>Math.atan(e)*180/Math.PI,ln:Math.log,log:e=>Math.log(e)/Math.LN10,\"e ^\":Math.exp,\"10 ^\":e=>Math.pow(10,e)},L={num:e=>e,f32:Math.fround,i32:e=>e|0,u32:e=>e>>>0};function Tt(e,t,n,s){switch(e){case\"and\":return L[t](n&s);case\"or\":return L[t](n|s);case\"xor\":return L[t](n^s);case\"left\":return L[t](n<<s);case\"right\":return t===\"i32\"?n>>s:n>>>s}}function Rt({program:e,bindings:t}){let n={outer:[],functions:[]};for(let a of e.functions)n.functions.push(At(a,n));let s=At(e,n),i=[];return({start:a,count:r,items:u,args:o,outer:l})=>{let m=new Float64Array(r);n.outer=l;for(let d=0;d<r;d++){t.forEach((h,c)=>{i[c]=h===\"index\"?a+d:h===\"item\"?u?u[d]:a+d:o[h.arg]});try{m[d]=s(i)}catch(h){if(h===$e)return{fault:a+d,why:\"number\"};throw h}}return{values:m}}}var $e=Symbol(\"A number that cannot be used\"),T=e=>e!==e?0:e;function Ge(e){if(e!==e)throw $e;return e}function It(e){if(!Number.isFinite(e))throw $e;return e}function kn(e){if(!Number.isInteger(e))throw $e;return e}function At({params:e,locals:t,body:n},s){let i=new Float64Array(e.length+t.length),a=ne(n,e.length,s);return r=>(i.set(r),i.fill(0,e.length),It(a(i)))}function ne(e,t,n){let s=e.map(i=>vn(i,t,n));return i=>{for(let a of s){let r=a(i);if(r!==void 0)return r}}}function vn(e,t,n){let s=i=>Ct(i,t,n);switch(e.op){case\"set\":{let i=s(e.value),a=t+e.index;return r=>{r[a]=i(r)}}case\"if\":{let i=s(e.condition),a=ne(e.then,t,n),r=ne(e.otherwise,t,n);return u=>i(u)?a(u):r(u)}case\"until\":{let i=s(e.condition),a=ne(e.body,t,n);return r=>{for(;!i(r);){let u=a(r);if(u!==void 0)return u}}}case\"repeat\":{let i=s(e.times),a=ne(e.body,t,n);return r=>{for(let u=T(i(r));u>=.5;u--){let o=a(r);if(o!==void 0)return o}}}case\"return\":return s(e.value)}}function Ct(e,t,n){let s=r=>Ct(r,t,n);switch(e.op){case\"const\":{let{value:r}=e;return()=>r}case\"true\":return()=>1;case\"false\":return()=>0;case\"param\":{let{index:r}=e;return u=>u[r]}case\"local\":{let r=t+e.index;return u=>u[r]}case\"number\":return s(e.value);case\"convert\":{let r=s(e.value),u=L[e.type];return o=>u(r(o))}case\"outer\":{let{index:r}=e;return()=>n.outer[r]}case\"checked\":{let r=s(e.value);return e.whole?u=>kn(r(u)):u=>It(r(u))}case\"call\":{let r=n.functions[e.index],u=e.args.map(s);return o=>r(u.map(l=>l(o)))}case\"not\":{let r=s(e.value);return u=>r(u)^1}case\"math\":{let r=s(e.value),u=_e[e.name],o=L[e.type??\"num\"];return l=>o(u(T(r(l))))}}let i=s(e.left),a=s(e.right);if(e.op===\"bits\"){let{name:r,type:u}=e;return o=>Tt(r,u,i(o),a(o))}if(\"type\"in e&&e.type){let r=L[e.type],u=C(e.type);switch(e.op){case\"add\":return o=>r(T(i(o))+T(a(o)));case\"subtract\":return o=>r(T(i(o))-T(a(o)));case\"multiply\":return u?o=>r(Math.imul(i(o),a(o))):o=>r(T(i(o))*T(a(o)));case\"divide\":return o=>r(T(i(o))/T(a(o)));case\"mod\":return u?o=>r(Ge(Q(i(o),a(o)))):o=>r(Q(T(i(o)),T(a(o))))}}switch(e.op){case\"add\":return r=>T(i(r))+T(a(r));case\"subtract\":return r=>T(i(r))-T(a(r));case\"multiply\":return r=>T(i(r))*T(a(r));case\"divide\":return r=>T(i(r))/T(a(r));case\"mod\":return r=>Q(T(i(r)),T(a(r)));case\"lt\":return r=>qe(i(r),a(r),(u,o)=>u<o);case\"gt\":return r=>qe(i(r),a(r),(u,o)=>u>o);case\"equals\":return r=>qe(i(r),a(r),(u,o)=>u===o);case\"and\":return r=>i(r)&a(r);case\"or\":return r=>i(r)|a(r)}}function qe(e,t,n){return Ge(e),Ge(t),n(e,t)?1:0}var k=124,Nt=125,q=127,P=64,y=32,V=33,U=34,se=16,I=11,Sn=15,z=0,je=2,He=3,D=4,Mt=5,ze=12,Ke=13,re=27,B=65,kt=69,Pn=78,Je=106,Ye=113,Xe=114,Lt=97,ie=98,Wt=99,On=100,vt=102,et=160,ae=161,Fn=166,Re=183,Ve={abs:153,ceiling:155,floor:156,sqrt:159},Nn={add:et,subtract:ae,multiply:162,divide:163},St={lt:Wt,gt:On,equals:Lt},Ln=187,Wn=182,Un=91,Pt=92,Ot={abs:139,ceiling:141,floor:142,sqrt:145},Ft={add:146,subtract:147,multiply:148,divide:149},Bn=71,Qe=72,Ut=107,Bt=115,qn=111,Gn=112,Vn={add:Je,subtract:Ut,multiply:108},Dn={i32:{lt:Qe,gt:74,equals:70},u32:{lt:73,gt:75,equals:70}},jn={and:Ye,or:Xe,xor:Bt,left:116},Hn=153,Ie=170,zn=171,Kn=184,Z={num:[],f32:[Ln],i32:[Re],u32:[Kn],bool:[Re]},J={num:[],f32:[Wn],i32:[Ie],u32:[zn],bool:[Ie]},Yn=65536;function Xn(e){let{program:t,bindings:n}=e;if(G(t))return Qn({program:t,bindings:n});let s=[],i=(o,l,m)=>{let d=s.findIndex(h=>h.name===o);return d>=0?d:s.push({name:o,arity:l,apply:m})-1},a=[...t.functions,t],r=()=>a.map(o=>({params:o.params.map(({type:l})=>Ze(l)),results:[Ze(o.result)],body:Zn(o,i,l=>s.length+l)}));r();let u=r();return{bytes:qt(e,u,s,a.length-1,t.outer),imports:Object.fromEntries(s.map(({name:o,apply:l})=>[o,l]))}}function Qn({program:e,bindings:t}){let n=dt(e.source),s=n.length===1?0:n.findIndex(({name:h})=>h===\"$kernel\");if(s<0)throw w(n.length?\"One of the functions must have the name $kernel.\":\"There is no function.\");let{params:i,results:a,line:r}=n[s],u=X(i,a.join(\" \")),o=X(e.params.map(({type:h})=>Ne[h]),Ne[e.result]);if(u!==o)throw w(`The function is ${u}, but its definition needs ${o}.`,r);let l=n.map(h=>({params:h.params.map(c=>Y[c]),results:h.results.map(c=>Y[c]),body:nt(h.locals.map(c=>Y[c]),h.code)})),m={end:0};return{bytes:qt({program:e,bindings:t},l,[],s,0,m),imports:{},lineAt(h){let c=m.end;for(let g=n.length-1;g>=0;g--){let _=c-l[g].body.length,{code:b,lines:v,line:x}=n[g];if(h>=_)return v.filter(({at:A})=>c-1-b.length+A<=h).at(-1)?.line??x;c=_}}}}var Ze=e=>e===\"num\"?k:e===\"f32\"?Nt:q;function qt({program:{params:e,result:t},bindings:n},s,i,a,r,u){let o=n.reduce((x,A)=>typeof A==\"object\"?Math.max(x,A.arg+1):x,0),l=4+o+r,m=Array.from({length:r},(x,A)=>A),d=[y,1,y,...p(l),Re,et],h=n.flatMap((x,A)=>[...x===\"index\"?d:x===\"item\"?[y,2,43,3,0]:[y,...p(4+x.arg)],...J[e[A].type]]),c=(x,A)=>[y,...p(x),B,A,Je,V,...p(x)],g=!u||![\"num\",\"f32\"].includes(t)?[]:[U,...p(l+1),y,...p(l+1),ae,...W(0),ie,D,P,z,I,y,...p(l+1)],_=nt([q,k],[...m.flatMap(x=>[y,...p(4+o+x),36,...p(1+x)]),je,P,He,P,y,...p(l),y,0,Pn,Ke,1,y,...p(l),36,0,y,3,...h,se,...p(i.length+a),...Z[t],...g,57,3,0,...c(2,8),...c(3,8),...c(l,1),ze,0,I,I]),b=[Te([k],[k]),Te([k,k],[k]),...s.map(x=>Te(x.params,x.results)),Te([q,k,q,q,...Array(o+r).fill(k)],[])],v=new Uint8Array([0,97,115,109,1,0,0,0,...H(1,b),...H(2,i.map(({name:x,arity:A})=>[...oe(\"m\"),...oe(x),0,A-1])),...H(3,[...s,\"map\"].map((x,A)=>p(2+A))),...H(5,[[0,1]]),...H(6,[[q,1,B,0,I],...m.map(()=>[k,1,...W(0),I])]),...H(7,[[...oe(\"map\"),0,...p(i.length+s.length)],[...oe(\"memory\"),2,0],[...oe(\"at\"),3,0]]),...H(10,[...s.map(({body:x})=>x),_])]);return u&&(u.end=v.length-_.length),v}function Zn({params:e,locals:t,body:n},s,i){let a=e.length,r=a+t.length,u=r+1,o=r+2,l=r+3,m=r+4,d=r+5,h=0,c=f=>{let E=b(f);return $(f)===\"f32\"?[...E,U,...p(l),y,...p(l),Ft.subtract,...De(0),Pt,D,P,z,I,y,...p(l)]:$(f)!==\"num\"?E:[...E,U,...p(r),y,...p(r),ae,...W(0),ie,D,P,z,I,y,...p(r)]},g=f=>{let E=b(f);return Ae(f)?E:$(f)===\"f32\"?[...E,V,...p(l),y,...p(l),...De(0),y,...p(l),y,...p(l),Un,re]:[...E,V,...p(r),y,...p(r),...W(0),y,...p(r),y,...p(r),Lt,re]},_=f=>[...g(f),...Z[$(f)]];function b(f){switch(f.op){case\"const\":return f.type===\"f32\"?De(f.value):f.type===\"i32\"||f.type===\"u32\"?Jn(f.value):W(f.value);case\"true\":return[B,1];case\"false\":return[B,0];case\"param\":return[y,...p(f.index)];case\"local\":return[y,...p(a+f.index)];case\"number\":return[...b(f.value),...C($(f))?[]:[Re,...J[$(f)]]];case\"convert\":return v(f.value,f.type);case\"outer\":return[35,...p(1+f.index)];case\"checked\":return[...c(f.value),...f.whole?$(f)===\"f32\"?[Ot.floor,y,...p(l),Pt,D,P,z,I,y,...p(l)]:[Ve.floor,y,...p(r),ie,D,P,z,I,y,...p(r)]:[]];case\"call\":return[...f.args.flatMap(b),se,...p(i(f.index))];case\"not\":return[...b(f.value),kt];case\"and\":return[...b(f.left),...b(f.right),Ye];case\"or\":return[...b(f.left),...b(f.right),Xe];case\"add\":case\"subtract\":case\"multiply\":case\"divide\":return[...g(f.left),...g(f.right),C($(f))&&f.op!==\"divide\"?Vn[f.op]:$(f)===\"f32\"?Ft[f.op]:Nn[f.op]];case\"mod\":{let E=$(f);return E===\"u32\"?[...b(f.left),...b(f.right),Gn]:E===\"i32\"?[...b(f.left),...b(f.right),U,...p(m),qn,U,...p(d),y,...p(m),Je,y,...p(d),y,...p(d),B,0,Bn,y,...p(d),y,...p(m),Bt,B,0,Qe,Ye,re]:[..._(f.left),..._(f.right),se,...p(s(\"mod\",2,Q)),...J[E]]}case\"bits\":return[...b(f.left),...b(f.right),f.name===\"right\"?f.type===\"i32\"?117:118:jn[f.name]];case\"math\":{let E=$(f);if(C(E))return[B,0,...b(f.value),U,...p(d),Ut,y,...p(d),y,...p(d),B,0,Qe,re];let M=(E===\"f32\"?Ot:Ve)[f.name];return M!==void 0?[...g(f.value),M]:f.name===\"round\"?[..._(f.value),U,...p(u),Ve.floor,U,...p(o),...W(1),et,y,...p(o),y,...p(u),y,...p(o),ae,...W(.5),vt,re,y,...p(u),Fn,...J[E]]:[..._(f.value),se,...p(s(f.name,1,_e[f.name])),...J[E]]}case\"lt\":case\"gt\":case\"equals\":{let E=$(f.left);if(C(E))return[...b(f.left),...b(f.right),Dn[E][f.op]];let M=[...b(f.left),...Z[E],...b(f.right),...Z[E]];return Ae(f.left)&&Ae(f.right)?[...M,St[f.op]]:[...M,V,...p(u),V,...p(r),y,...p(r),y,...p(r),ie,y,...p(u),y,...p(u),ie,Xe,D,P,z,I,y,...p(r),y,...p(u),St[f.op]]}}}function v(f,E){let M=$(f);return C(E)?C(M)?b(f):[...b(f),...Z[M],U,...p(r),Hn,...W(2**31),Wt,D,q,y,...p(r),Ie,Mt,y,...p(r),se,...p(s(\"i32\",1,L.i32)),Ie,I]:M===E?b(f):[...b(f),...Z[M],...J[E]]}let x=f=>f.flatMap(A);function A(f){switch(f.op){case\"set\":return[...b(f.value),V,...p(a+f.index)];case\"if\":return[...b(f.condition),D,P,...x(f.then),...f.otherwise.length?[Mt,...x(f.otherwise)]:[],I];case\"until\":return[je,P,He,P,...b(f.condition),Ke,1,...x(f.body),ze,0,I,I];case\"repeat\":{let E=d+1+h++;return[...g(f.times),V,...p(E),je,P,He,P,y,...p(E),...W(.5),vt,kt,Ke,1,...x(f.body),y,...p(E),...W(1),ae,V,...p(E),ze,0,I,I]}case\"return\":return[...c(f.value),Sn]}}let ue=x(n);return nt([...t.map(Ze),k,k,k,Nt,q,q,...Array(h).fill(k)],[...ue,z])}function tt(e){let{bytes:t,imports:n}=Xn(e),{exports:s}=new WebAssembly.Instance(new WebAssembly.Module(t),{m:n}),i=s.memory,a=s.at,r=s.map;return({start:u,count:o,items:l,args:m,outer:d})=>{let h=o*8,c=Math.ceil((h*2-i.buffer.byteLength)/Yn);if(c>0&&i.grow(c),e.bindings.includes(\"item\")){let g=new Float64Array(i.buffer,0,o);if(l)g.set(l);else for(let _=0;_<o;_++)g[_]=u+_}try{r(o,u,0,h,...m,...d)}catch(g){if(g instanceof WebAssembly.RuntimeError)return{fault:u+a.value,why:\"number\"};throw g}return{values:new Float64Array(i.buffer,h,o).slice()}}}function Ae(e){return[\"const\",\"param\",\"number\",\"outer\",\"checked\",\"call\"].includes(e.op)?!0:e.op===\"convert\"?Ae(e.value)||C(e.type):C($(e))?!0:e.op===\"math\"&&[\"abs\",\"floor\",\"ceiling\",\"round\"].includes(e.name)}function p(e){let t=[];do{let n=e&127;e>>>=7,t.push(e?n|128:n)}while(e);return t}var W=e=>[68,...new Uint8Array(new Float64Array([e]).buffer)],De=e=>[67,...new Uint8Array(new Float32Array([e]).buffer)];function Jn(e){let t=[B];for(e|=0;;){let n=e&127;if(e>>=7,e===(n&64?-1:0))return[...t,n];t.push(n|128)}}var oe=e=>{let t=[...e].map(n=>n.charCodeAt(0));return[...p(t.length),...t]},Te=(e,t)=>[96,...p(e.length),...e,...p(t.length),...t];function nt(e,t){let n=[...p(e.length),...e.flatMap(s=>[1,s]),...t,I];return[...p(n.length),...n]}function H(e,t){if(t.length===0)return[];let n=[...p(t.length),...t.flat()];return[e,...p(n.length),...n]}function er(){let e=new Map;return{async run({id:t,prepare:n,range:s}){let i=e.get(t);if(!i){if(!n)throw new Error(\"The kernel was not sent.\");i=tr(n.kernel,n.engine),e.set(t,i)}let a=performance.now(),r;try{r=await i.run(s)}catch(o){if(!(o instanceof N))throw o;r={failed:o.code,message:o.message}}let u={...r,engine:i.engine,ms:performance.now()-a};return\"values\"in u?Se(u,[u.values.buffer]):u}}}function tr(e,t){if(t===\"webgpu\")return{engine:\"webgpu\",run:$t(e)};if(G(e.program))return{engine:\"wasm\",run:tt(e)};if(t!==\"js\")try{return{engine:\"wasm\",run:tt(e)}}catch(n){if(t===\"wasm\")throw new Error(`WebAssembly cannot be used here: ${String(n)}`)}return{engine:\"js\",run:Rt(e)}}var Gt=()=>be(er());Gt();})();\n/*! Bundled license information:\n\ncomlink/dist/esm/comlink.mjs:\n  (**\n   * @license\n   * Copyright 2019 Google LLC\n   * SPDX-License-Identifier: Apache-2.0\n   *)\n*/\n";
 // src/make-worker.ts
 /** The Worker travels inside the extension file, so it needs no address of its own. */
 function makeWorker() {
@@ -1478,6 +3076,23 @@ function makeWorker() {
 	} finally {
 		URL.revokeObjectURL(url);
 	}
+}
+// src/signature.ts
+/** A handwritten function with the types that the definition gives it. Without `returns`, it gives a number. */
+function handwritten(source, language, text) {
+	const returned = source.returns?.type;
+	if (returned !== void 0 && ![
+		"number",
+		"integer",
+		"boolean"
+	].includes(String(returned))) throw new ComputeError("NOT_CONVERTIBLE", `${source.name} is defined to return ${JSON.stringify(returned)}, not a number or a boolean.`);
+	return {
+		language,
+		source: text,
+		params: parametersOf(source),
+		result: returned === "boolean" ? "bool" : returnTypeOf(source) ?? "num",
+		...wantsDouble(source) ? { double: true } : {}
+	};
 }
 // src/single-precision.ts
 /** Up to here a 32-bit number holds every whole number. */
@@ -1496,6 +3111,7 @@ function checkSinglePrecision(program, input, args, outer, bindings) {
 	});
 	for (const value of outer) check(value, "A variable");
 	if ("items" in input && plain((given) => given === "item")) input.items.forEach((value, index) => check(value, `Item ${index} (from 0)`, index));
+	if (isHandwritten(program)) return;
 	for (const { body } of [...program.functions, program]) JSON.stringify(body, (_, node) => {
 		const { op, value, type } = node ?? {};
 		if (op === "const" && type === void 0) check(value, "A number in the function");
@@ -1509,12 +3125,18 @@ var ComputeExtension = class {
 	constructor(scratch, manager) {
 		this.scratch = scratch;
 		this.tasks = /* @__PURE__ */ new Map();
+		this.buffers = new Buffers();
+		this.implementations = /* @__PURE__ */ new Map();
 		this.taskCount = 0;
 		this.error = "";
 		this.manager = manager ?? new TaskManager({ createWorker: makeWorker });
 		this.runtime = scratch.vm?.runtime;
 		this.runtime?.on("PROJECT_STOP_ALL", () => this.manager.cancelAll("The project was stopped."));
-		this.runtime?.on("RUNTIME_DISPOSED", () => this.manager.release("The project was closed."));
+		this.runtime?.on("RUNTIME_DISPOSED", () => {
+			this.manager.release("The project was closed.");
+			this.buffers.clear();
+			this.implementations.clear();
+		});
 		this.runtime?.on("targetWasRemoved", (target) => {
 			for (const task of this.tasks.values()) if (task.targetId === target.id) task.handle?.cancel("The sprite that started the task is gone.");
 		});
@@ -1553,16 +3175,30 @@ var ComputeExtension = class {
 		};
 	}
 	startItems(args, util) {
-		this.startThenCall(args, (rule) => readItems(args.ITEMS, rule), false, util);
+		this.startThenCall(args, () => this.itemsOf(args), util);
 	}
 	startCount(args, util) {
-		this.startThenCall(args, () => readCount(this.scratch.Cast.toNumber(args.COUNT)), true, util);
+		this.startThenCall(args, () => this.countOf(args), util);
+	}
+	startInto(args, util) {
+		this.startThenCall(args, () => readGiven(args.ITEMS, this.buffers), util, this.scratch.Cast.toString(args.BUFFER));
 	}
 	promiseItems(args, util) {
-		return this.startPromise(args, (rule) => readItems(args.ITEMS, rule), false, util);
+		return this.startPromise(args, () => this.itemsOf(args), util);
 	}
 	promiseCount(args, util) {
-		return this.startPromise(args, () => readCount(this.scratch.Cast.toNumber(args.COUNT)), true, util);
+		return this.startPromise(args, () => this.countOf(args), util);
+	}
+	promiseInto(args, util) {
+		return this.startPromise(args, () => readGiven(args.ITEMS, this.buffers), util, this.scratch.Cast.toString(args.BUFFER));
+	}
+	itemsOf({ ITEMS }) {
+		const given = readGiven(ITEMS, this.buffers);
+		if ("count" in given) throw new ComputeError("INVALID_INPUT", "The items must be a JSON array or a buffer.");
+		return given;
+	}
+	countOf({ COUNT }) {
+		return readCount(this.scratch.Cast.toNumber(COUNT));
 	}
 	lastTask() {
 		return this.taskCount || "";
@@ -1592,6 +3228,91 @@ var ComputeExtension = class {
 			return false;
 		}
 	}
+	implement({ FUNCTION, LANGUAGE, SOURCE }, util) {
+		this.attempt(() => {
+			const language = this.scratch.Cast.toString(LANGUAGE);
+			if (language !== "wat" && language !== "wgsl") throw new ComputeError("INVALID_INPUT", `There is no language ${language}.`);
+			const source = this.sourceOf(FUNCTION, util.target.id);
+			const text = this.scratch.Cast.toString(SOURCE);
+			const key = implementationKey(source, language);
+			this.implementations.delete(key);
+			if (text.trim() === "") return;
+			try {
+				const program = handwritten(source, language, text);
+				if (language === "wat") checkWat(program);
+				else checkWgsl(program);
+				this.implementations.set(key, { source: text });
+			} catch (error) {
+				if (error instanceof ComputeError) this.implementations.set(key, { error });
+				throw error;
+			}
+		});
+	}
+	/** Works the items out twice, from the blocks in JavaScript and with the engine, and reports where they differ first. */
+	async compare(args, util) {
+		this.error = "";
+		const handles = [];
+		try {
+			const engine = readEngine(this.scratch.Cast.toString(args.ENGINE));
+			const given = readGiven(args.ITEMS, this.buffers);
+			const requests = ["js", engine].map((choice) => this.request({
+				...args,
+				ENGINE: choice
+			}, given, util.target.id, MAX_BUFFER));
+			const [blocks, found] = await Promise.all(requests.map(({ request }) => new Promise((resolve, reject) => {
+				handles.push(this.manager.submit(request, { onSettled: (outcome) => {
+					if (outcome.state === "done") resolve(outcome.values);
+					else reject(new ComputeError(outcome.error.code, `${request.engine === "js" ? "Blocks" : "Engine"}: ${outcome.error.message}`));
+				} }));
+			})));
+			const tolerance = Math.max(0, this.scratch.Cast.toNumber(args.TOLERANCE));
+			const item = blocks.findIndex((value, index) => Math.abs(value - found[index]) > tolerance * Math.max(1, Math.abs(value)));
+			if (item < 0) return "";
+			const shown = (value) => requests[0].program.result === "bool" ? value === 1 : value;
+			return JSON.stringify({
+				item,
+				blocks: shown(blocks[item]),
+				engine: shown(found[item])
+			});
+		} catch (error) {
+			for (const handle of handles) handle.cancel();
+			this.error = describe(error);
+			return JSON.stringify({ error: this.error });
+		}
+	}
+	setBuffer({ BUFFER, NUMBERS, TYPE }) {
+		this.attempt(() => {
+			const type = NUMBER_TYPES[this.scratch.Cast.toString(TYPE)] ?? "num";
+			const input = readItems(this.itemsOf({ ITEMS: NUMBERS }), {
+				rule: "number",
+				type
+			}, MAX_BUFFER);
+			if ("items" in input) this.buffers.set(this.scratch.Cast.toString(BUFFER), type, input.items);
+		});
+	}
+	buffer({ BUFFER }) {
+		return JSON.stringify({ $buffer: this.scratch.Cast.toString(BUFFER) });
+	}
+	bufferItem({ BUFFER, INDEX }) {
+		return this.buffers.item(this.scratch.Cast.toString(BUFFER), this.scratch.Cast.toNumber(INDEX));
+	}
+	bufferLength({ BUFFER }) {
+		return this.buffers.get(this.scratch.Cast.toString(BUFFER))?.numbers.length ?? 0;
+	}
+	replaceItem({ BUFFER, INDEX, VALUE }) {
+		this.attempt(() => this.buffers.replace(this.scratch.Cast.toString(BUFFER), this.scratch.Cast.toNumber(INDEX), this.scratch.Cast.toNumber(VALUE)));
+	}
+	deleteBuffer({ BUFFER }) {
+		this.buffers.delete(this.scratch.Cast.toString(BUFFER));
+	}
+	attempt(work) {
+		this.error = "";
+		try {
+			work();
+		} catch (error) {
+			this.error = describe(error);
+		}
+	}
 	convertNumber({ VALUE, TYPE }) {
 		return this.into(VALUE, TYPE);
 	}
@@ -1606,28 +3327,28 @@ var ComputeExtension = class {
 	lastError() {
 		return this.error;
 	}
-	startThenCall(args, input, counted, util) {
+	startThenCall(args, input, util, into) {
 		const callee = this.scratch.Cast.toString(args.THEN);
 		const targetId = util.target.id;
-		this.start(args, input, counted, targetId, (outcome, task) => {
-			if (outcome.state !== "cancelled") this.callBack(callee, targetId, outcome, task);
+		this.start(args, input, into, targetId, (outcome, task) => {
+			if (outcome.state !== "cancelled") this.callBack(callee, targetId, outcome, task, into);
 		});
 	}
-	startPromise(args, input, counted, util) {
+	startPromise(args, input, util, into) {
 		const port = this.port();
 		if (!port) {
 			this.error = describe(noPort());
 			return "";
 		}
 		return JSON.stringify(port.adopt(new Promise((resolve, reject) => {
-			this.start(args, input, counted, util.target.id, (outcome) => {
+			this.start(args, input, into, util.target.id, (outcome) => {
 				if (outcome.state === "done") resolve(outcome.result);
 				else reject(new Error(outcome.error));
 			});
 		})));
 	}
 	/** Every start makes a task, also one that cannot run, so that its end is always reported the same way. */
-	start(args, input, counted, targetId, settled) {
+	start(args, input, into, targetId, settled) {
 		const task = {
 			id: ++this.taskCount,
 			targetId,
@@ -1648,22 +3369,8 @@ var ComputeExtension = class {
 		};
 		this.error = "";
 		try {
-			const { source, program, outer: variables } = this.convert(args.FUNCTION, targetId);
-			const { bindings, args: values, itemRule } = bindArguments(source, program.params, args.ARGS, counted);
-			const engine = readEngine(this.scratch.Cast.toString(args.ENGINE));
-			const outer = variables.map((variable) => this.read(variable));
-			const items = input(itemRule);
-			if (engine === "webgpu") checkSinglePrecision(program, items, values, outer, bindings);
-			task.handle = this.manager.submit({
-				kernel: {
-					program,
-					bindings
-				},
-				input: items,
-				args: values,
-				outer,
-				engine
-			}, {
+			const { request, program, source } = this.request(args, input(), targetId, into === void 0 ? MAX_ITEMS : MAX_BUFFER);
+			task.handle = this.manager.submit(request, {
 				onStarted: () => {
 					task.state = "running";
 				},
@@ -1673,7 +3380,7 @@ var ComputeExtension = class {
 				onSettled: (outcome) => {
 					task.engine = outcome.stats.engine ?? "";
 					task.ms = Math.round(outcome.stats.totalMs * 10) / 10;
-					finish(outcome.state === "done" ? results(outcome.values, program, source) : {
+					finish(outcome.state === "done" ? this.keep(outcome.values, program, source, into) : {
 						state: outcome.state,
 						error: describe(outcome.error)
 					});
@@ -1687,11 +3394,70 @@ var ComputeExtension = class {
 			}));
 		}
 	}
-	callBack(callee, targetId, outcome, task) {
+	request(args, given, targetId, max) {
+		const engine = readEngine(this.scratch.Cast.toString(args.ENGINE));
+		const { source, program, outer: variables } = this.programFor(args.FUNCTION, engine, targetId);
+		const { bindings, args: values, itemRule } = bindArguments(source, program.params, args.ARGS, "count" in given);
+		const outer = variables.map((variable) => this.read(variable));
+		const input = readItems(given, itemRule, max);
+		if (engine === "webgpu") checkSinglePrecision(program, input, values, outer, bindings);
+		return {
+			request: {
+				kernel: {
+					program,
+					bindings
+				},
+				input,
+				args: values,
+				outer,
+				engine
+			},
+			program,
+			source
+		};
+	}
+	/** What was written by hand for the engine comes before the blocks. */
+	programFor(name, engine, targetId) {
+		const source = this.sourceOf(name, targetId);
+		const language = engine === "webgpu" ? "wgsl" : "wat";
+		const written = engine === "js" ? void 0 : this.implementations.get(implementationKey(source, language));
+		if (!written) return this.convert(name, targetId);
+		if ("error" in written) throw written.error;
+		return {
+			source,
+			program: handwritten(source, language, written.source),
+			outer: []
+		};
+	}
+	/** The outcome of a task that is done, in the buffer if there is one. */
+	keep(values, program, source, into) {
+		const item = program.result !== "bool" && source.returns?.type === "integer" ? values.findIndex((value) => !Number.isInteger(value)) : -1;
+		if (item >= 0) return {
+			state: "failed",
+			error: describe(new ComputeError("NUMERIC", `Item ${item} (from 0) gives ${values[item]}, not a whole number.`, { item }))
+		};
+		if (into === void 0) return {
+			state: "done",
+			result: program.result === "bool" ? Array.from(values, (value) => value === 1) : [...values]
+		};
+		try {
+			this.buffers.set(into, program.result, values);
+			return {
+				state: "done",
+				result: into
+			};
+		} catch (error) {
+			return {
+				state: "failed",
+				error: describe(error)
+			};
+		}
+	}
+	callBack(callee, targetId, outcome, task, into) {
 		const port = this.port();
 		if (!port || !this.runtime?.getTargetById(targetId)) return;
 		const all = {
-			result: outcome.state === "done" ? outcome.result : [],
+			result: outcome.state === "done" ? outcome.result : into === void 0 ? [] : "",
 			error: outcome.state === "done" ? "" : outcome.error,
 			task: task.id
 		};
@@ -1701,12 +3467,17 @@ var ComputeExtension = class {
 			this.error = `The function to call afterwards failed: ${error instanceof Error ? error.message : String(error)}`;
 		});
 	}
-	convert(name, targetId) {
+	sourceOf(name, targetId) {
 		const port = this.port();
 		if (!port) throw noPort();
 		const callee = this.scratch.Cast.toString(name);
 		const source = port.resolve(callee, targetId);
 		if (!source) throw new ComputeError("INVALID_INPUT", `There is no function ${callee} here.`);
+		return source;
+	}
+	convert(name, targetId) {
+		const source = this.sourceOf(name, targetId);
+		const port = this.port();
 		const calls = this.runtime[CALL_BLOCKS_PORT];
 		return {
 			source,
@@ -1734,21 +3505,8 @@ var ComputeExtension = class {
 		}
 	}
 };
-function results(values, program, source) {
-	if (program.result === "bool") return {
-		state: "done",
-		result: Array.from(values, (value) => value === 1)
-	};
-	const item = source.returns?.type === "integer" ? values.findIndex((value) => !Number.isInteger(value)) : -1;
-	if (item < 0) return {
-		state: "done",
-		result: [...values]
-	};
-	return {
-		state: "failed",
-		error: describe(new ComputeError("NUMERIC", `Item ${item} (from 0) gives ${values[item]}, not a whole number.`, { item }))
-	};
-}
+/** Clones share the blocks of their sprite, and so what was written for them. */
+var implementationKey = ({ blockId }, language) => `${language} ${blockId}`;
 function readEngine(value) {
 	if (value === "auto" || value === "wasm" || value === "js" || value === "webgpu") return value;
 	throw new ComputeError("INVALID_INPUT", `There is no engine ${value}.`);

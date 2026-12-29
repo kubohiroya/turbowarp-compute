@@ -1,13 +1,14 @@
-import type { Program } from './ir.js';
+import type { Handwritten, Program } from './ir.js';
 /** Where each parameter of a program gets its value: the item, its number, or the arguments of the task. */
 export type Binding = 'item' | 'index' | {
     readonly arg: number;
 };
 /** A program and the way it is applied to every item. It is plain data, so a Worker can receive it. */
-export interface Kernel {
-    readonly program: Program;
+export interface Kernel<P extends Program | Handwritten = Program> {
+    readonly program: P;
     readonly bindings: readonly Binding[];
 }
+export type AnyKernel = Kernel<Program | Handwritten>;
 export interface Range {
     /** Number of the first item. */
     start: number;

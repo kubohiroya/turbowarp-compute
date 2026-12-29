@@ -1,4 +1,5 @@
 import { compileWgsl, WORKGROUP_SIZE } from './engine-wgsl.js';
+import { isHandwritten } from './ir.js';
 /** What keeps an engine from working at all. Plain classes, as the Worker sends only the two texts. */
 export class EngineError extends Error {
     constructor(code, message) {
@@ -43,7 +44,7 @@ export function createGpuEngine(kernel) {
         const device = await acquireDevice();
         try {
             if (prepared?.device !== device)
-                prepared = await compile(device, code);
+                prepared = await compile(device, code, isHandwritten(kernel.program) ? kernel.program.source.split('\n').length : 0);
             return await run(prepared, kernel, range);
         }
         catch (error) {
@@ -54,7 +55,8 @@ export function createGpuEngine(kernel) {
         }
     };
 }
-async function compile(device, code) {
+/** An error in the first lines, which are handwritten, is reported with its line. */
+async function compile(device, code, ownLines) {
     // Written out, as the layout made from the code would leave out what a function does not read.
     const layout = device.createBindGroupLayout({
         entries: ['uniform', 'read-only-storage', 'read-only-storage', 'storage', 'storage']
@@ -63,14 +65,14 @@ async function compile(device, code) {
     const module = device.createShaderModule({ code });
     try {
         const pipeline = await device.createComputePipelineAsync({
-            layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }), compute: { module, entryPoint: 'main' }
+            layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }), compute: { module, entryPoint: 'compute_main' }
         });
         return { device, layout, pipeline };
     }
     catch (error) {
         const { messages } = await module.getCompilationInfo();
         const first = messages.find(({ type }) => type === 'error');
-        throw new EngineError('COMPILE', `The GPU does not take the function: ${first?.message ?? messageOf(error)}`);
+        throw new EngineError('COMPILE', `${first && first.lineNum <= ownLines ? `Line ${first.lineNum}` : 'The GPU does not take the function'}: ${first?.message ?? messageOf(error)}`);
     }
 }
 async function run({ device, layout, pipeline }, kernel, { start, count, items, args, outer }) {

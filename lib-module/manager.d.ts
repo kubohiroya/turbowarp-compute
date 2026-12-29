@@ -1,8 +1,8 @@
 import { ComputeError } from './errors.js';
-import type { Kernel } from './kernel.js';
+import type { AnyKernel } from './kernel.js';
 import type { EngineChoice, EngineName } from './worker.js';
 export interface TaskRequest {
-    kernel: Kernel;
+    kernel: AnyKernel;
     /** Values of the items, or how many items there are when an item is its own number. Do not change it afterwards. */
     input: {
         items: Float64Array<ArrayBuffer>;

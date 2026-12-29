@@ -2,6 +2,7 @@ export const isInteger = (type) => type === 'i32' || type === 'u32';
 export const MATH_FUNCTIONS = [
     'abs', 'floor', 'ceiling', 'sqrt', 'round', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'ln', 'log', 'e ^', '10 ^'
 ];
+export const isHandwritten = (program) => 'language' in program;
 export function typeOf(expression) {
     switch (expression.op) {
         case 'param':

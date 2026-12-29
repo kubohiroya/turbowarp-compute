@@ -44,11 +44,14 @@ export type Statement =
   | {op: 'repeat'; times: Expression; body: Statement[]}
   | {op: 'return'; value: Expression};
 
-export interface FunctionBody {
+export interface Signature {
   readonly params: readonly {readonly name: string; readonly type: ValueType}[];
+  readonly result: ValueType;
+}
+
+export interface FunctionBody extends Signature {
   /** Local variables. They start at 0. */
   readonly locals: readonly ValueType[];
-  readonly result: ValueType;
   readonly body: readonly Statement[];
 }
 
@@ -61,6 +64,14 @@ export interface Program extends FunctionBody {
   /** It asks for 64 bits, which a GPU does not have. */
   readonly double?: boolean;
 }
+
+/** A function written by hand in the language of an engine. It reads nothing but its arguments. */
+export interface Handwritten extends Signature {
+  readonly language: 'wat' | 'wgsl';
+  readonly source: string;
+  readonly double?: boolean;
+}
+export const isHandwritten = (program: Program | Handwritten): program is Handwritten => 'language' in program;
 
 export function typeOf(expression: Expression): ValueType {
   switch (expression.op) {

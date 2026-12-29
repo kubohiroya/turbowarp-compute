@@ -1,5 +1,5 @@
 import type { FunctionCallsPort, FunctionSource, SavedBlocks } from './function-port.js';
-import { type Program } from './ir.js';
+import { type NumberType, type Program } from './ir.js';
 export declare const BIT_OPERATIONS: {
     readonly AND: "and";
     readonly OR: "or";
@@ -34,6 +34,10 @@ export interface Lowered {
 }
 /** The arguments of a function in the order of its definition, as this extension can pass them. */
 export declare function parametersOf(source: Pick<FunctionSource, 'name' | 'parameters'>): Program['params'];
+/** The type of the number that a definition promises, if it names one. */
+export declare function returnTypeOf(source: Pick<FunctionSource, 'name' | 'returns'>): NumberType | undefined;
+/** Whether the definition asks for 64 bits somewhere. */
+export declare function wantsDouble({ parameters, returns }: Pick<FunctionSource, 'parameters' | 'returns'>): boolean;
 /** The JSON Schema type of an argument. */
 export declare function ruleOf(source: Pick<FunctionSource, 'parameters'>, name: string): string;
 /** Turns the script of a function into a program, or throws a ComputeError that names the block in the way. */

@@ -1,5 +1,5 @@
 import {ComputeError} from './errors.js';
-import type {Program} from './ir.js';
+import {isHandwritten, type Handwritten, type Program} from './ir.js';
 import type {Binding} from './kernel.js';
 import type {TaskInput} from './input.js';
 
@@ -11,7 +11,7 @@ const fits = (value: number): boolean =>
 
 /** Refuses, before a task starts, numbers that would become others on a GPU. */
 export function checkSinglePrecision(
-  program: Program, input: TaskInput, args: readonly number[], outer: readonly number[], bindings: readonly Binding[]
+  program: Program | Handwritten, input: TaskInput, args: readonly number[], outer: readonly number[], bindings: readonly Binding[]
 ): void {
   if (program.double) {
     throw new ComputeError('NOT_CONVERTIBLE', 'The function asks for numbers of 64 bits (f64 or the format double), which WebGPU does not have.');
@@ -27,6 +27,7 @@ export function checkSinglePrecision(
   args.forEach((value, at) => { if (plain((given) => typeof given === 'object' && given.arg === at)) check(value, 'An argument'); });
   for (const value of outer) check(value, 'A variable');
   if ('items' in input && plain((given) => given === 'item')) input.items.forEach((value, index) => check(value, `Item ${index} (from 0)`, index));
+  if (isHandwritten(program)) return;
   for (const {body} of [...program.functions, program]) {
     JSON.stringify(body, (_, node: unknown) => {
       const {op, value, type} = (node ?? {}) as {op?: unknown; value?: unknown; type?: unknown};

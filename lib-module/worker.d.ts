@@ -1,5 +1,5 @@
 import type { ComputeErrorCode } from './errors.js';
-import type { Kernel, Range, RangeResult } from './kernel.js';
+import type { AnyKernel, Range, RangeResult } from './kernel.js';
 export type EngineName = 'js' | 'wasm' | 'webgpu';
 export type EngineChoice = EngineName | 'auto';
 export interface RangeRequest {
@@ -7,7 +7,7 @@ export interface RangeRequest {
     id: string;
     /** Sent with the first range of a kernel; the Worker keeps it for the next ones. */
     prepare?: {
-        kernel: Kernel;
+        kernel: AnyKernel;
         engine: EngineChoice;
     };
     range: Range;

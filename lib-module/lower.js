@@ -47,6 +47,16 @@ export function parametersOf(source) {
         throw new ComputeError('NOT_CONVERTIBLE', `Argument ${name} of ${source.name} must be a number or a boolean.`);
     });
 }
+/** The type of the number that a definition promises, if it names one. */
+export function returnTypeOf(source) {
+    const returned = formatOf(source.returns, `The result of ${source.name}`);
+    return returned && NUMBER_TYPES[returned];
+}
+/** Whether the definition asks for 64 bits somewhere. */
+export function wantsDouble({ parameters, returns }) {
+    const rules = Object.values((parameters.properties ?? {}));
+    return [...rules, returns].some((rule) => rule?.format === 'double');
+}
 /** The JSON Schema type of an argument. */
 export function ruleOf(source, name) {
     return String(source.parameters.properties[name]?.type);
@@ -63,10 +73,8 @@ class Lowering {
         this.shared = shared;
         this.locals = new Map();
         this.params = parametersOf(source);
-        const returned = formatOf(source.returns, `The result of ${source.name}`);
-        this.promised = returned && NUMBER_TYPES[returned];
-        const rules = Object.values((source.parameters.properties ?? {}));
-        if (returned === 'f64' || rules.some((rule) => rule?.format === 'double'))
+        this.promised = returnTypeOf(source);
+        if (wantsDouble(source))
             shared.double = true;
         this.blocks = shared.project.blocksOf(source.targetId);
         this.port = shared.project.port;

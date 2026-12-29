@@ -171,6 +171,35 @@ try {
   assert.deepEqual(typed.wrong, []);
   assert.deepEqual(typed.conversion.found, typed.conversion.expected);
 
+  // Written by hand: WAT and WGSL give what the blocks give, a loop without end is cut off, and an error names its line.
+  const written = await gpu.evaluate(async () => {
+    const params = [{name: 'i', type: 'u32'}];
+    const wat = `(func (param $x i32) (result i32)
+      (local.set $x (i32.mul (local.get $x) (i32.const 1103515245)))
+      (i32.xor (local.get $x) (i32.shr_u (local.get $x) (i32.const 15))))`;
+    const wgsl = `fn kernel(i: u32) -> u32 {
+      var x = i * 1103515245u;
+      for (var n = 0u; n < 1u; n++) { x ^= x >> 15u; }
+      return x;
+    }`;
+    const run = (language, source, count) => new Promise((resolve) => {
+      globalThis.manager.submit({kernel: {program: {language, source, params, result: 'u32'}, bindings: ['index']}, input: {count}, args: [], engine: language === 'wat' ? 'auto' : 'webgpu'},
+        {onSettled: ({state, values, error, stats}) => resolve({state, engine: stats.engine, values, code: error?.code, message: error?.message, ms: stats.totalMs})});
+    });
+    const count = 1048576;
+    const [cpu, gpuDone] = [await run('wat', wat, count), await run('wgsl', wgsl, count)];
+    const right = (values) => values?.length === count && values.every((value, index) => {
+      const x = Math.imul(index, 1103515245);
+      return value === ((x ^ (x >>> 15)) >>> 0);
+    });
+    const endless = await run('wgsl', 'fn kernel(i: u32) -> u32 { var n = i; loop { n++; if (n == 0u && i == 9u) { return 1u; } } }', 3);
+    const wrong = await run('wgsl', 'fn kernel(i: u32) -> u32 {\n  return i + 1f;\n}', 3);
+    return {states: [cpu.state, cpu.engine, gpuDone.state, gpuDone.engine], right: [right(cpu.values), right(gpuDone.values)], endless: endless.code, wrong: [wrong.code, wrong.message.slice(0, 7)], ms: [cpu.ms, gpuDone.ms]};
+  });
+  console.log(`1048576 handwritten items: WebAssembly ${written.ms[0].toFixed(0)} ms, WebGPU ${written.ms[1].toFixed(0)} ms`);
+  delete written.ms;
+  assert.deepEqual(written, {states: ['done', 'wasm', 'done', 'webgpu'], right: [true, true], endless: 'LIMIT', wrong: ['COMPILE', 'Line 2:']});
+
   const [far, limits] = await gpu.evaluate(async () => {
     const {start} = globalThis;
     const endless = start('forever', 20000, 'webgpu');
