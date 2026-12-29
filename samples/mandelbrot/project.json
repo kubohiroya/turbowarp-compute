@@ -2569,7 +2569,7 @@
           "x": 1260,
           "y": 60,
           "width": 420,
-          "height": 150,
+          "height": 210,
           "minimized": false,
           "text": "escape runs once for each of the 19200 points, in Workers. draw then receives all the results at once.\n\nescape を 19200 個の点について Worker で計算し、終わると draw が結果をまとめて受け取ります。"
         }
