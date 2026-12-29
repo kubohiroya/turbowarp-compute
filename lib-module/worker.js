@@ -1,11 +1,12 @@
 import { expose, transfer } from 'comlink';
+import { createGpuEngine, EngineError } from './engine-gpu.js';
 import { createJsEngine } from './engine-js.js';
 import { createWasmEngine } from './engine-wasm.js';
 /** Plain functions, so tests can use them without a Worker. */
 export function createComputeWorker() {
     const ready = new Map();
     return {
-        run({ id, prepare, range }) {
+        async run({ id, prepare, range }) {
             let kernel = ready.get(id);
             if (!kernel) {
                 if (!prepare)
@@ -14,13 +15,23 @@ export function createComputeWorker() {
                 ready.set(id, kernel);
             }
             const before = performance.now();
-            const result = kernel.run(range);
+            let result;
+            try {
+                result = await kernel.run(range);
+            }
+            catch (error) {
+                if (!(error instanceof EngineError))
+                    throw error;
+                result = { failed: error.code, message: error.message };
+            }
             const response = { ...result, engine: kernel.engine, ms: performance.now() - before };
             return 'values' in response ? transfer(response, [response.values.buffer]) : response;
         }
     };
 }
 function start(kernel, choice) {
+    if (choice === 'webgpu')
+        return { engine: 'webgpu', run: createGpuEngine(kernel) };
     if (choice !== 'js') {
         try {
             return { engine: 'wasm', run: createWasmEngine(kernel) };

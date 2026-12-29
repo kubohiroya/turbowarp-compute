@@ -2,6 +2,7 @@ import {ComputeError} from './errors.js';
 import type {FunctionSource} from './function-port.js';
 import type {Program} from './ir.js';
 import type {Binding} from './kernel.js';
+import {ruleOf} from './lower.js';
 
 /** Arrays travel as JSON text on the main thread, which larger ones would hold up. */
 export const MAX_ITEMS = 100_000;
@@ -63,10 +64,6 @@ export function readCount(value: number): TaskInput {
 
 function limit(count: number): void {
   if (count > MAX_ITEMS) throw new ComputeError('LIMIT', `${count} items are more than the ${MAX_ITEMS} a task can take.`);
-}
-
-function ruleOf(source: FunctionSource, name: string): string {
-  return String((source.parameters.properties as Record<string, {type?: unknown}>)[name]?.type);
 }
 
 function toNumber(value: unknown, rule: string, what: string, item?: number): number {

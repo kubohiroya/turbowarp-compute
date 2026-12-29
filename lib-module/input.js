@@ -1,4 +1,5 @@
 import { ComputeError } from './errors.js';
+import { ruleOf } from './lower.js';
 /** Arrays travel as JSON text on the main thread, which larger ones would hold up. */
 export const MAX_ITEMS = 100000;
 const invalid = (message, item) => new ComputeError('INVALID_INPUT', message, item === undefined ? {} : { item });
@@ -58,9 +59,6 @@ export function readCount(value) {
 function limit(count) {
     if (count > MAX_ITEMS)
         throw new ComputeError('LIMIT', `${count} items are more than the ${MAX_ITEMS} a task can take.`);
-}
-function ruleOf(source, name) {
-    return String(source.parameters.properties[name]?.type);
 }
 function toNumber(value, rule, what, item) {
     if (rule === 'boolean') {

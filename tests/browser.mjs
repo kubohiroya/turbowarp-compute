@@ -6,24 +6,49 @@ import {build} from 'esbuild';
 import {chromium} from 'playwright';
 
 const contents = `
-  import {lowerFunction} from './src/lower.ts';
-  import {mandelbrot, mandelbrotSource, op, port, save, set, source, until, give} from './tests/helpers.ts';
+  import {arg, call, get, lower, mandelbrot, mandelbrotSource, op, repeat, save, set, source, until, give, variable} from './tests/helpers.ts';
+  import {MATH_FUNCTIONS, typeOf} from './src/ir.ts';
+  const item = {op: 'param', index: 0, type: 'num'}, other = {op: 'param', index: 1, type: 'num'};
+  const returning = (value) => ({
+    program: {version: 2, functions: [], outer: 0, params: [{name: 'a', type: 'num'}, {name: 'b', type: 'num'}], locals: [], result: typeOf(value), body: [{op: 'return', value}]},
+    bindings: ['item', {arg: 0}]
+  });
   export * from './src/manager.ts';
   export * from './src/make-worker.ts';
   export const kernels = {
-    escape: {program: lowerFunction(mandelbrotSource, save(mandelbrot), port), bindings: ['item', {arg: 0}, {arg: 1}, {arg: 2}]},
+    escape: {program: lower([mandelbrotSource, save(mandelbrot)]).program, bindings: ['item', {arg: 0}, {arg: 1}, {arg: 2}]},
     forever: {
-      program: lowerFunction(source({i: 'number'}), save([until(op('gt', 1, 2), set('a', 1)), give(1)]), port), bindings: ['item']
-    }
+      program: lower([source({i: 'number'}), save([until(op('gt', 1, 2), set('a', 1)), give(1)])]).program, bindings: ['item']
+    },
+    // Calls, a counted loop, a variable and a constant sum that is too large for 32 bits.
+    nested: {
+      program: lower(
+        [source({i: 'number'}), save([set('n', 0), repeat(3, set('n', op('add', get('n'), call('twice', {n: arg('i')})))), give(op('add', get('n'), variable('v')))])],
+        [source({n: 'integer'}, 'twice'), save([give(op('multiply', 2, arg('n')))])]
+      ).program, bindings: ['item']
+    },
+    overflow: {
+      program: lower([source({i: 'number'}), save([give(op('multiply', 3e38, 3e38))])]).program, bindings: ['item']
+    },
+    ...Object.fromEntries(['add', 'subtract', 'multiply', 'divide', 'mod', 'lt', 'gt', 'equals'].map((op) => [op, returning({op, left: item, right: other})])),
+    ...Object.fromEntries(MATH_FUNCTIONS.map((name) => [name, returning({op: 'math', name, value: item})]))
   };`;
 const bundle = await build({
   stdin: {contents, resolveDir: process.cwd()}, bundle: true, write: false, format: 'iife', globalName: 'lab'
 });
-const browser = await chromium.launch();
+// WebGPU in software, which every computer has and which always answers the same. `--gpu` uses the real one.
+const real = process.argv.includes('--gpu');
+const browser = await chromium.launch({
+  args: ['--enable-unsafe-webgpu', ...(real ? ['--use-angle=metal'] : ['--use-webgpu-adapter=swiftshader', '--enable-unsafe-swiftshader'])]
+});
 /** Opens a page with this policy and runs tasks there. */
 async function open(policy) {
   const page = await browser.newPage();
-  await page.setContent(policy ? `<meta http-equiv="Content-Security-Policy" content="${policy}">` : '');
+  // WebGPU is there only for a page that came over HTTPS.
+  await page.route('**/*', (route) => route.fulfill({
+    contentType: 'text/html', body: policy ? `<meta http-equiv="Content-Security-Policy" content="${policy}">` : '<p>'
+  }));
+  await page.goto('https://compute.test/');
   await page.addScriptTag({content: bundle.outputFiles[0].text});
   await page.evaluate(() => {
     const {TaskManager, makeWorker, kernels} = globalThis.lab;
@@ -33,7 +58,7 @@ async function open(policy) {
       const settled = new Promise((resolve) => {
         handle = globalThis.manager.submit(
           {kernel: kernels[name], input: {count}, args: name === 'escape' ? [240, 180, 128] : [], engine, ...extra},
-          {onSettled: ({state, values, error, stats}) => resolve({state, engine: stats.engine, code: error?.code, values: values && [...values]})});
+          {onSettled: ({state, values, error, stats}) => resolve({state, engine: stats.engine, code: error?.code, item: error?.place.item, message: error?.message, values: values && [...values]})});
       });
       return {handle, settled};
     };
@@ -65,6 +90,97 @@ try {
 
   const noWorker = await open("script-src 'unsafe-inline'; worker-src 'none'");
   assert.equal((await noWorker.evaluate(() => globalThis.start('escape', 5, 'auto').settled)).code, 'UNAVAILABLE');
+  // ---- WebGPU ----
+  const gpu = await open();
+  const compare = (name, items, args = []) => gpu.evaluate(async ([name, items, args]) => {
+    const input = {items: Float64Array.from(items)};
+    const [found, expected] = await Promise.all(['webgpu', 'js'].map((engine) => globalThis.start(name, 0, engine, {input, args, outer: [100]}).settled));
+    return {found, expected};
+  }, [name, items, args]);
+  const quarter = Array.from({length: 81}, (_, index) => (index - 40) / 4);
+  for (const name of ['add', 'subtract', 'multiply', 'divide', 'mod', 'lt', 'gt', 'equals']) {
+    for (const right of [3, -4, 0.25]) {
+      const {found, expected} = await compare(name, quarter, [right]);
+      assert.equal(found.state, 'done', `${name}: ${found.code}`);
+      found.values.forEach((value, index) => assert.ok(Math.abs(value - expected.values[index]) <= 4e-6 * Math.max(1, Math.abs(expected.values[index])),
+        `${name} ${quarter[index]} ${right}: ${value}, not ${expected.values[index]}`));
+    }
+  }
+  // Whole quotients must come out whole, or rounding down goes wrong.
+  const multiples = Array.from({length: 500}, (_, index) => index * 239);
+  for (const name of ['divide', 'mod']) {
+    const {found, expected} = await compare(name, multiples, [239]);
+    assert.deepEqual(found.values, expected.values);
+  }
+  const worst = {};
+  const angles = Array.from({length: 97}, (_, index) => (index - 48) * 15);
+  const samples = {
+    sin: angles, cos: angles, tan: angles.filter((angle) => angle % 180 !== 90 && angle % 180 !== -90),
+    asin: quarter.map((x) => x / 10), acos: quarter.map((x) => x / 10),
+    sqrt: quarter.map((x) => x + 10), ln: quarter.map((x) => x + 10.25), log: quarter.map((x) => x + 10.25)
+  };
+  for (const name of ['abs', 'floor', 'ceiling', 'round', 'sqrt', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'ln', 'log', 'e ^', '10 ^']) {
+    const items = samples[name] ?? quarter;
+    const {found, expected} = await compare(name, items);
+    assert.equal(found.state, 'done', `${name}: ${found.code}`);
+    const errors = found.values.map((value, index) => Math.abs(value - expected.values[index]) / Math.max(1, Math.abs(expected.values[index])));
+    worst[name] = Math.max(...errors);
+    const allowed = ['abs', 'floor', 'ceiling', 'round'].includes(name) ? 0 : ['asin', 'acos'].includes(name) ? 1e-2
+      // WGSL allows sine and cosine to be off by 2 ** -11.
+      : ['sin', 'cos', 'tan'].includes(name) ? 2 ** -9 : 5e-5;
+    assert.ok(worst[name] <= allowed, `${name} is off by ${worst[name]} at ${items[errors.indexOf(worst[name])]}`);
+  }
+  for (const [name, items, args, item] of [
+    ['divide', [1, 2, 3], [0], 0], ['mod', [1], [0], 0], ['multiply', [1, 1e30, 3e38], [1e30], 1], ['sqrt', [4, 1, -1], [], 2],
+    ['ln', [1, 0], [], 1], ['asin', [1, 1.5], [], 1], ['tan', [0, 90], [], 1], ['10 ^', [2, 39], [], 1], ['overflow', [1], [], 0]
+  ]) {
+    const {found} = await compare(name, items, args);
+    assert.deepEqual([found.code, found.item], ['NUMERIC', item], name);
+  }
+  assert.deepEqual((await compare('nested', [1, 2, 3])).found.values, [106, 112, 118]);
+  assert.equal((await compare('nested', [1, 2.5])).found.code, 'NUMERIC');
+
+  const [far, limits] = await gpu.evaluate(async () => {
+    const {start} = globalThis;
+    const endless = start('forever', 20000, 'webgpu');
+    const late = start('escape', 43200, 'webgpu', {timeoutMs: 1});
+    const stopped = start('escape', 43200, 'webgpu');
+    stopped.handle.cancel();
+    const outcomes = [await endless.settled, await late.settled, await stopped.settled];
+    return [await start('escape', 43200, 'webgpu').settled, outcomes.map(({code, item}) => [code, item])];
+  });
+  assert.deepEqual(limits, [['LIMIT', 0], ['TIMEOUT', undefined], ['CANCELLED', undefined]]);
+  assert.deepEqual([far.state, far.engine], ['done', 'webgpu']);
+  const differing = far.values.filter((value, index) => value !== js.values[index]).length;
+  assert.ok(differing < 43200 * 0.01, `${differing} items differ`);
+
+  // The device is lost in the middle of a task, and then again while nothing runs.
+  const lost = await gpu.evaluate(async () => {
+    const {TaskManager, makeWorker} = globalThis.lab;
+    const create = globalThis.URL.createObjectURL;
+    globalThis.URL.createObjectURL = (blob) => create.call(globalThis.URL, new globalThis.Blob([`
+      let device, breakNext = true;
+      const request = GPUAdapter.prototype.requestDevice, submit = GPUQueue.prototype.submit;
+      GPUAdapter.prototype.requestDevice = async function (...args) { return device = await request.apply(this, args); };
+      GPUQueue.prototype.submit = function (...args) { submit.apply(this, args); if (breakNext) { breakNext = false; device.destroy(); } };
+      addEventListener('message', ({data}) => { if (data === 'lose') { device.lost.then(() => postMessage('lost')); device.destroy(); } });
+    `, blob], {type: 'text/javascript'}));
+    let made = 0, worker;
+    globalThis.manager.release();
+    globalThis.manager = new TaskManager({createWorker: () => { made++; return worker = makeWorker(); }});
+    const first = globalThis.start('escape', 43200, 'webgpu'), waiting = globalThis.start('escape', 9, 'webgpu');
+    const outcomes = [await first.settled, await waiting.settled];
+    await new Promise((resolve) => {
+      worker.addEventListener('message', ({data}) => { if (data === 'lost') resolve(); });
+      worker.postMessage('lose');
+    });
+    outcomes.push(await globalThis.start('escape', 9, 'webgpu').settled);
+    globalThis.manager.release();
+    return {made, outcomes: outcomes.map(({state, code}) => code ?? state), left: globalThis.manager.liveWorkers};
+  });
+  assert.deepEqual(lost, {made: 1, outcomes: ['DEVICE_LOST', 'done', 'done'], left: 0});
+  console.log(`WebGPU (${real ? 'the GPU of this computer' : 'software'}): ${differing} of 43200 items differ from 64 bits; largest errors`,
+    Object.fromEntries(Object.entries(worst).map(([name, error]) => [name, error.toExponential(1)])));
   console.log(`Chromium ${browser.version()}: engines agree on 43200 items; cancel, timeout and page policies behave.`);
 } finally {
   await browser.close();

@@ -10,6 +10,8 @@ export interface TaskRequest {
         count: number;
     };
     args: readonly number[];
+    /** Values of the variables that the kernel reads. */
+    outer?: readonly number[];
     engine: EngineChoice;
     /** Counted from when the first range starts. Default 30 seconds. */
     timeoutMs?: number;
@@ -44,7 +46,7 @@ export interface TaskHandle {
 }
 export interface TaskManagerOptions {
     createWorker: () => Worker;
-    /** Default: the logical processors but one, from 1 to 4. */
+    /** Workers for the CPU engines. Default: the logical processors but one, from 1 to 4. WebGPU has one of its own. */
     workers?: number;
     /** An unused Worker ends after this time. Default 30 seconds. */
     idleMs?: number;
@@ -53,6 +55,8 @@ export interface TaskManagerOptions {
     now?: () => number;
 }
 export declare const DEFAULT_TIMEOUT_MS = 30000;
+/** Few enough that one submission to a GPU, which cannot be stopped, is short. */
+export declare const GPU_RANGE = 16384;
 /**
  * Shares the ranges of tasks out to a few Workers and puts the results back together. It runs on the main
  * thread, where it only keeps the books: a Worker that does not answer can always be ended from here.
@@ -73,6 +77,7 @@ export declare class TaskManager {
     /** Cancels everything and ends every Worker. The manager can still be used and then starts new ones. */
     release(reason?: string): void;
     private kernelId;
+    private slotsOf;
     /** Gives waiting ranges to free Workers, one task after the other. */
     private pump;
     private start;

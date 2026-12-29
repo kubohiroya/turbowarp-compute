@@ -17,9 +17,15 @@ export interface Range {
   items?: Float64Array<ArrayBuffer>;
   /** Values of the arguments; a boolean is 1 or 0. */
   args: readonly number[];
+  /** Values from outside the function, read when the task started. */
+  outer: readonly number[];
 }
 
-/** Results of a range, or the item at which a number that cannot be used came up. */
-export type RangeResult = {values: Float64Array<ArrayBuffer>} | {fault: number};
+/**
+ * Results of a range, or the item that stopped it: a number that cannot be used came up, or it went round
+ * its loops too often for the engine.
+ */
+export type RangeResult = {values: Float64Array<ArrayBuffer>} | {fault: number; why: 'number' | 'rounds'};
 
 export type RunRange = (range: Range) => RangeResult;
+export type RunRangeLater = (range: Range) => Promise<RangeResult>;

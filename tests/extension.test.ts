@@ -4,11 +4,11 @@ import {bundleModuleMetadata, createExtension} from '../src/bundle-module.js';
 import {ComputeError} from '../src/errors.js';
 import {createJsEngine} from '../src/engine-js.js';
 import {ComputeExtension} from '../src/extension.js';
-import {FUNCTION_CALLS_PORT, type FunctionSource, type SavedBlocks} from '../src/function-port.js';
+import {CALL_BLOCKS_PORT, FUNCTION_CALLS_PORT, type FunctionSource, type SavedBlocks} from '../src/function-port.js';
 import {japaneseLabels} from '../src/japanese-labels.js';
 import type {TaskCallbacks, TaskManager, TaskOutcome, TaskRequest} from '../src/manager.js';
 import type {ScratchApi} from '../src/runtime-api.js';
-import {arg, give, op, port, save, source} from './helpers.js';
+import {arg, call, CALL_OPCODE, give, op, port, save, source, variable} from './helpers.js';
 
 const util = {target: {id: 'cat'}};
 const functions: Record<string, {source: FunctionSource; blocks: SavedBlocks}> = {};
@@ -20,6 +20,7 @@ let calls: {callee: string; args: unknown; targetId: string}[];
 let adopted: Promise<unknown>[];
 let submitted: {request: TaskRequest; callbacks: TaskCallbacks; settled: boolean}[];
 let gone: Set<string>;
+let variables: Record<string, unknown>;
 let extension: ComputeExtension;
 let runtime: Record<string | symbol, unknown>;
 
@@ -28,13 +29,13 @@ function finish(index = submitted.length - 1, failure?: ComputeError): void {
   const entry = submitted[index]!;
   if (entry.settled) return;
   entry.settled = true;
-  const {request: {kernel, input, args}, callbacks} = entry;
+  const {request: {kernel, input, args, outer = []}, callbacks} = entry;
   const stats = {totalMs: 1.234, workMs: 1, engine: 'wasm' as const};
   let outcome: TaskOutcome;
   if (failure) outcome = {state: failure.code === 'CANCELLED' ? 'cancelled' : 'failed', error: failure, stats};
   else {
     const count = 'items' in input ? input.items.length : input.count;
-    const result = createJsEngine(kernel)({start: 0, count, args, ...('items' in input ? {items: input.items} : {})});
+    const result = createJsEngine(kernel)({start: 0, count, args, outer, ...('items' in input ? {items: input.items} : {})});
     if (!('values' in result)) throw new Error('fault');
     outcome = {state: 'done', values: result.values, stats};
   }
@@ -53,18 +54,22 @@ function host(language: string, extra: Partial<ScratchApi> = {}): ScratchApi {
 }
 
 beforeEach(() => {
-  listeners = {}; calls = []; adopted = []; submitted = []; gone = new Set();
+  listeners = {}; calls = []; adopted = []; submitted = []; gone = new Set(); variables = {'speed-id': '3'};
   define(source({x: 'number', by: 'number'}, 'scale'), give(op('multiply', arg('x'), arg('by'))));
   define(source({x: 'number', at: 'number'}, 'place'), give(op('add', op('multiply', arg('x'), 100), arg('at'))));
   define(source({x: 'integer'}, 'big'), give(op('gt', arg('x'), 5)));
   define({...source({x: 'number'}, 'half'), returns: {type: 'integer'}}, give(op('divide', arg('x'), 2)));
   define({...source({x: 'number'}, 'texty'), returns: {type: 'string'}}, give(arg('x')));
+  define(source({x: 'number'}, 'faster'), give(op('multiply', arg('x'), variable('speed'))));
+  define(source({x: 'number'}, 'called'), give(call('faster', {x: arg('x')})));
   define(source({x: 'number'}, 'random'), give({opcode: 'operator_random'}));
   define(source({result: 'array', error: 'string', task: 'number'}, 'show'));
   define(source({result: 'array'}, 'brief'));
   runtime = {
     on: (event: string, listener: (value?: unknown) => void) => { listeners[event] = listener; },
-    getTargetById: (id: string) => (gone.has(id) ? undefined : {id, blocks: {_blocks: functions[id]?.blocks ?? {}}}),
+    getTargetById: (id: string) => (gone.has(id) ? undefined : {id, blocks: {_blocks: functions[id]?.blocks ?? {}},
+      lookupVariableById: (name: string) => (name in variables ? {value: variables[name]} : undefined)}),
+    [CALL_BLOCKS_PORT]: {opcode: CALL_OPCODE},
     [FUNCTION_CALLS_PORT]: {
       ...port,
       resolve: (callee: string) => functions[callee]?.source,
@@ -158,6 +163,31 @@ describe('starting a task', () => {
     await Promise.resolve();
     expect(calls[0]).toMatchObject({callee: 'show', args: {result: [], error: extension.lastError(), task: 1}});
     expect([info('state'), info('error'), submitted.length]).toEqual(['failed', extension.lastError(), 0]);
+  });
+
+  it('takes the value that a variable has at the start', () => {
+    start('called', '[1,2]');
+    variables['speed-id'] = 100;
+    finish();
+    expect(calls[0]!.args).toMatchObject({result: [3, 6]});
+    for (const value of ['fast', '', true, Infinity]) {
+      variables['speed-id'] = value;
+      start('faster', '[1]');
+      expect(extension.lastError()).toBe('INVALID_INPUT: The variable speed must hold a number.');
+    }
+  });
+
+  it('refuses numbers that a GPU would change', () => {
+    const gpu = (items: string, by = '{"by":0.1}') => { start('scale', items, by, 'show', 'webgpu'); return extension.lastError(); };
+    expect(gpu('[1,16777216,-0.3]')).toBe('');
+    expect(submitted[0]!.request.engine).toBe('webgpu');
+    expect(gpu('[1,16777217]')).toContain('Item 1 (from 0) is 16777217. WebGPU works with 32-bit numbers');
+    expect(gpu('[1]', '{"by":1e300}')).toContain('An argument or variable is 1e+300');
+    define(source({x: 'number'}, 'far'), give(op('add', arg('x'), 20000000)));
+    start('far', '[1]', '{}', 'show', 'webgpu');
+    expect(extension.lastError()).toContain('A number in the function is 20000000');
+    start('far', '[1]');
+    expect(extension.lastError()).toBe('');
   });
 
   it('refuses counts and engines that make no sense', () => {

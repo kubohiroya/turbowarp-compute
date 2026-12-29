@@ -1,7 +1,7 @@
 {
   "name": "@kubohiroya/turbowarp-compute",
-  "version": "0.1.0",
-  "description": "Run named functions on many numbers at once, converted from blocks to WebAssembly and shared out to Workers.",
+  "version": "0.2.0",
+  "description": "Run named functions on many numbers at once, converted from blocks to WebAssembly or WebGPU and shared out to Workers.",
   "author": {
     "name": "Hiroya Kubo",
     "email": "hiroya@cuc.ac.jp",
@@ -21,6 +21,7 @@
     "scratch",
     "extension",
     "webassembly",
+    "webgpu",
     "webworker",
     "parallel"
   ],
@@ -89,6 +90,7 @@
     "@kubohiroya/turbowarp-extension-manifest": "^0.10.2",
     "@kubohiroya/vite-plugin-turbowarp-extension": "^1.0.2",
     "@types/node": "^24.19.2",
+    "@webgpu/types": "^0.1.74",
     "comlink": "4.4.2",
     "esbuild": "0.25.12",
     "eslint": "^9.39.5",

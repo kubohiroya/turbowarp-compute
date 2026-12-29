@@ -4,7 +4,7 @@
     "rootDir": "src",
     "outDir": "lib-module",
     "declaration": true,
-    "types": [],
+    "types": ["@webgpu/types"],
     "noEmit": false
   },
   "include": ["src/bundle-module.ts"],

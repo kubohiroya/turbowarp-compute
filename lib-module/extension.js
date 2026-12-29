@@ -1,12 +1,13 @@
 import { extensionConfig } from './config.js';
 import definitions from './block-definitions.json' with { type: 'json' };
 import { ComputeError } from './errors.js';
-import { FUNCTION_CALLS_PORT } from './function-port.js';
+import { CALL_BLOCKS_PORT, FUNCTION_CALLS_PORT } from './function-port.js';
 import { bindArguments, readCount, readItems } from './input.js';
 import { isJapanese, japaneseLabels, japaneseMenuTexts } from './japanese-labels.js';
 import { lowerFunction } from './lower.js';
 import { TaskManager } from './manager.js';
 import { makeWorker } from './make-worker.js';
+import { checkSinglePrecision } from './single-precision.js';
 const KEPT_TASKS = 100;
 const blockDefinitions = definitions.blocks;
 export class ComputeExtension {
@@ -135,10 +136,14 @@ export class ComputeExtension {
         };
         this.error = '';
         try {
-            const { source, program } = this.convert(args.FUNCTION, targetId);
+            const { source, program, outer: variables } = this.convert(args.FUNCTION, targetId);
             const { bindings, args: values, itemRule } = bindArguments(source, program.params, args.ARGS, counted);
             const engine = readEngine(this.scratch.Cast.toString(args.ENGINE));
-            task.handle = this.manager.submit({ kernel: { program, bindings }, input: input(itemRule), args: values, engine }, {
+            const outer = variables.map((variable) => this.read(variable));
+            const items = input(itemRule);
+            if (engine === 'webgpu')
+                checkSinglePrecision(program, items, [...values, ...outer]);
+            task.handle = this.manager.submit({ kernel: { program, bindings }, input: items, args: values, outer, engine }, {
                 onStarted: () => { task.state = 'running'; },
                 onProgress: (done, total) => { task.progress = Math.floor((done / total) * 100); },
                 onSettled: (outcome) => {
@@ -176,13 +181,19 @@ export class ComputeExtension {
         const source = port.resolve(callee, targetId);
         if (!source)
             throw new ComputeError('INVALID_INPUT', `There is no function ${callee} here.`);
-        const blocks = this.runtime?.getTargetById(source.targetId)?.blocks._blocks ?? {};
-        const program = lowerFunction(source, blocks, port);
-        const returns = source.returns?.type;
-        if (returns !== undefined && (program.result === 'bool' ? returns !== 'boolean' : returns !== 'number' && returns !== 'integer')) {
-            throw new ComputeError('NOT_CONVERTIBLE', `${source.name} is defined to return ${JSON.stringify(returns)}, but its blocks return a ${program.result === 'bool' ? 'boolean' : 'number'}.`);
+        const calls = this.runtime[CALL_BLOCKS_PORT];
+        return { source, ...lowerFunction(source, {
+                port, callOpcode: calls?.opcode, blocksOf: (id) => this.runtime?.getTargetById(id)?.blocks._blocks ?? {}
+            }) };
+    }
+    /** A variable that holds a number, as a number or as typed text. */
+    read({ targetId, id, name }) {
+        const value = this.runtime?.getTargetById(targetId)?.lookupVariableById(id)?.value;
+        const number = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+        if (typeof number !== 'number' || !Number.isFinite(number)) {
+            throw new ComputeError('INVALID_INPUT', `The variable ${name} must hold a number.`);
         }
-        return { source, program };
+        return number;
     }
     port() {
         return this.runtime?.[FUNCTION_CALLS_PORT];
@@ -208,7 +219,7 @@ function results(values, program, source) {
     };
 }
 function readEngine(value) {
-    if (value === 'auto' || value === 'wasm' || value === 'js')
+    if (value === 'auto' || value === 'wasm' || value === 'js' || value === 'webgpu')
         return value;
     throw new ComputeError('INVALID_INPUT', `There is no engine ${value}.`);
 }

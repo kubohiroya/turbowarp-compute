@@ -36,6 +36,10 @@ export interface RuntimeLike {
         blocks: {
             _blocks: SavedBlocks;
         };
+        /** Finds a variable of this sprite or, failing that, of the stage. */
+        lookupVariableById(id: string): {
+            value: unknown;
+        } | undefined;
     } | undefined;
 }
 export interface BlockUtility {

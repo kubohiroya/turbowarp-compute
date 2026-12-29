@@ -46,6 +46,8 @@ export declare class ComputeExtension implements TurboWarpExtension {
     private start;
     private callBack;
     private convert;
+    /** A variable that holds a number, as a number or as typed text. */
+    private read;
     private port;
     private forgetOldTasks;
 }
