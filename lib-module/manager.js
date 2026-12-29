@@ -1,0 +1,206 @@
+import { releaseProxy, wrap } from 'comlink';
+import { ComputeError } from './errors.js';
+export const DEFAULT_TIMEOUT_MS = 30000;
+/** Ranges for each Worker: enough to even out items of different cost. */
+const RANGES_PER_WORKER = 4;
+/** A Worker keeps every kernel it was sent. It is replaced after this many. */
+const MAX_KERNELS = 64;
+/**
+ * Shares the ranges of tasks out to a few Workers and puts the results back together. It runs on the main
+ * thread, where it only keeps the books: a Worker that does not answer can always be ended from here.
+ */
+export class TaskManager {
+    constructor(options) {
+        this.options = options;
+        this.tasks = new Map();
+        this.slots = new Set();
+        this.kernelIds = new Map();
+        this.nextId = 1;
+        const cores = globalThis.navigator?.hardwareConcurrency ?? 2;
+        this.size = Math.max(1, options.workers ?? Math.min(4, cores - 1));
+        this.now = options.now ?? (() => performance.now());
+    }
+    get pendingTasks() {
+        return this.tasks.size;
+    }
+    get liveWorkers() {
+        return this.slots.size;
+    }
+    submit(request, callbacks) {
+        const max = this.options.maxTasks ?? 16;
+        if (this.tasks.size >= max)
+            throw new ComputeError('QUEUE_FULL', `${max} tasks are waiting already.`);
+        const total = 'items' in request.input ? request.input.items.length : request.input.count;
+        const task = {
+            id: this.nextId++, request, kernelId: this.kernelId(request), callbacks, total,
+            values: new Float64Array(total), waiting: ranges(total, this.size * RANGES_PER_WORKER),
+            done: 0, submitted: this.now(), workMs: 0, engine: undefined, timer: undefined
+        };
+        this.tasks.set(task.id, task);
+        if (total === 0)
+            this.settle(task);
+        else
+            this.pump();
+        return {
+            id: task.id,
+            cancel: (reason = 'The task was cancelled.') => this.settle(task, new ComputeError('CANCELLED', reason))
+        };
+    }
+    cancelAll(reason) {
+        const tasks = [...this.tasks.values()];
+        // First, so that ending one task does not start another that is about to end as well.
+        for (const task of tasks)
+            task.waiting = [];
+        for (const task of tasks)
+            this.settle(task, new ComputeError('CANCELLED', reason));
+    }
+    /** Cancels everything and ends every Worker. The manager can still be used and then starts new ones. */
+    release(reason = 'The task manager was released.') {
+        this.cancelAll(reason);
+        for (const slot of [...this.slots])
+            this.end(slot, new Error(reason));
+    }
+    kernelId({ kernel, engine }) {
+        const key = JSON.stringify([engine, kernel]);
+        const id = this.kernelIds.get(key) ?? `k${this.kernelIds.size + 1}`;
+        this.kernelIds.set(key, id);
+        return id;
+    }
+    /** Gives waiting ranges to free Workers, one task after the other. */
+    pump() {
+        for (;;) {
+            const task = [...this.tasks.values()].find(({ waiting }) => waiting.length > 0);
+            if (!task)
+                return;
+            let slot = [...this.slots].find((candidate) => !candidate.task);
+            if (!slot && this.slots.size < this.size) {
+                try {
+                    slot = this.start();
+                }
+                catch (error) {
+                    this.settle(task, new ComputeError('UNAVAILABLE', `A Worker cannot be started here: ${messageOf(error)}`));
+                    continue;
+                }
+            }
+            if (!slot)
+                return;
+            // The next free Worker looks at another task first, so a long one does not hold up the rest.
+            this.tasks.delete(task.id);
+            this.tasks.set(task.id, task);
+            void this.run(slot, task, task.waiting.shift());
+        }
+    }
+    start() {
+        const worker = this.options.createWorker();
+        const slot = {
+            worker, api: wrap(worker), kernels: new Set(), task: undefined, proven: false, idle: undefined, fail: undefined
+        };
+        const lost = (event) => {
+            const detail = event.message;
+            this.end(slot, slot.proven
+                ? new ComputeError('WORKER_LOST', `The Worker stopped${detail ? `: ${detail}` : '.'}`)
+                : new ComputeError('UNAVAILABLE', `A Worker cannot run here${detail ? `: ${detail}` : '.'}`));
+        };
+        worker.addEventListener('error', lost);
+        worker.addEventListener('messageerror', lost);
+        this.slots.add(slot);
+        return slot;
+    }
+    async run(slot, task, { start, count }) {
+        clearTimeout(slot.idle);
+        slot.task = task;
+        const { kernel, engine, input, args, timeoutMs = DEFAULT_TIMEOUT_MS } = task.request;
+        if (task.timer === undefined) {
+            task.timer = setTimeout(() => this.settle(task, new ComputeError('TIMEOUT', `The task did not finish within ${timeoutMs / 1000} seconds.`)), timeoutMs);
+            guard(() => task.callbacks.onStarted?.());
+        }
+        try {
+            const failed = new Promise((_, reject) => { slot.fail = reject; });
+            const known = slot.kernels.has(task.kernelId);
+            slot.kernels.add(task.kernelId);
+            const response = await Promise.race([failed, slot.api.run({
+                    id: task.kernelId,
+                    ...(known ? {} : { prepare: { kernel, engine } }),
+                    range: { start, count, args, ...('items' in input ? { items: input.items.slice(start, start + count) } : {}) }
+                })]);
+            slot.proven = true;
+            this.free(slot);
+            // A task that settled in the meantime ends its Workers, so an answer always belongs to a live one.
+            this.accept(task, start, response);
+        }
+        catch (error) {
+            this.free(slot);
+            // What the Worker reports as an error is about the kernel. It may have been left half prepared.
+            if (this.slots.has(slot))
+                this.end(slot);
+            this.settle(task, error instanceof ComputeError ? error : new ComputeError('UNAVAILABLE', messageOf(error)));
+        }
+        this.pump();
+    }
+    accept(task, start, response) {
+        if (!this.tasks.has(task.id))
+            return;
+        task.engine = response.engine;
+        task.workMs += response.ms;
+        if ('fault' in response) {
+            this.settle(task, new ComputeError('NUMERIC', `Item ${response.fault} (from 0) gives a value that is not a finite number, or compares one.`, { item: response.fault }));
+            return;
+        }
+        task.values.set(response.values, start);
+        task.done += response.values.length;
+        guard(() => task.callbacks.onProgress?.(task.done, task.total));
+        if (task.done === task.total)
+            this.settle(task);
+    }
+    settle(task, error) {
+        if (!this.tasks.delete(task.id))
+            return;
+        clearTimeout(task.timer);
+        task.waiting = [];
+        for (const slot of [...this.slots])
+            if (slot.task === task)
+                this.end(slot, error ?? new Error('Settled'));
+        const stats = {
+            totalMs: this.now() - task.submitted, workMs: task.workMs, ...(task.engine ? { engine: task.engine } : {})
+        };
+        const outcome = !error ? { state: 'done', values: task.values, stats }
+            : { state: error.code === 'CANCELLED' ? 'cancelled' : 'failed', error, stats };
+        queueMicrotask(() => guard(() => task.callbacks.onSettled(outcome)));
+        this.pump();
+    }
+    free(slot) {
+        slot.task = undefined;
+        slot.fail = undefined;
+        if (!this.slots.has(slot))
+            return;
+        if (slot.kernels.size >= MAX_KERNELS)
+            this.end(slot);
+        else
+            slot.idle = setTimeout(() => this.end(slot), this.options.idleMs ?? 30000);
+    }
+    end(slot, error) {
+        if (!this.slots.delete(slot))
+            return;
+        clearTimeout(slot.idle);
+        slot.worker.terminate();
+        slot.api[releaseProxy]();
+        slot.fail?.(error ?? new Error('Ended'));
+    }
+}
+function ranges(total, parts) {
+    const count = Math.min(total, parts);
+    const edge = (index) => Math.floor((index * total) / count);
+    return Array.from({ length: count }, (_, index) => ({ start: edge(index), count: edge(index + 1) - edge(index) }));
+}
+/** What a callback throws must not stop the other tasks. */
+function guard(callback) {
+    try {
+        callback();
+    }
+    catch (error) {
+        console.error(error);
+    }
+}
+function messageOf(error) {
+    return error instanceof Error ? error.message : String(error);
+}

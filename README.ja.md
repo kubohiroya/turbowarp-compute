@@ -1,0 +1,65 @@
+# TurboWarp-Compute
+
+<img src="assets/block-icon.svg" alt="1つの関数を複数のWorkerに分ける図" width="64" height="64">
+
+[English](README.md) | 日本語
+
+ブロックで書いた関数を、数千個の数にまとめて実行する拡張です。ブロックをWebAssemblyに変換して複数のWorkerで計算し、作品を止めずに、指定した関数へ結果を渡します。
+
+## できること
+
+1. [TurboWarp-Named-Functions](https://github.com/kubohiroya/turbowarp-named-functions)で、数値か真偽値を受け取って1つ返す関数を定義します。
+2. 配列の各項目、または 0, 1, 2, … の番号について、計算を開始します。
+3. 全部終わると、別の関数が `result`・`error`・`task` を受け取ります。値のブロックを使えば、`await` でも待てます。
+
+```text
+関数 [escape] を定義  引数：i, width, height, limit
+  … (n) を返す
+
+計算を開始 関数 [escape] を 0 から [43200] 個の番号に
+  引数 [{"width":240,"height":180,"limit":128}] 実行先 [自動] 終わったら [draw] を呼ぶ
+
+関数 [draw] を定義  引数：result, error, task
+```
+
+`i` は渡す引数に書かれていないので、項目が入ります。書かない引数が2つなら、2つ目には項目の番号が入ります。
+
+### 変換できるブロック
+
+- 数値、関数の引数、四則、余り、四捨五入、比較、かつ・または・ではない、数学のブロック（絶対値、平方根、sin など）
+- もし、もし〜でなければ、回数の繰り返し、〜まで繰り返す、return
+- Temporary Variables 拡張のスレッド変数（設定・変更・読み取り）
+
+ほかのブロックは断り、どのブロックが原因かをエラーで示します。普通の変数とリスト、文字列、乱数、スプライトの操作、ほかの関数の呼び出しがこれに当たります。`return` を通らない経路や、設定前に読まれうるスレッド変数があるときも断ります。
+
+### 結果
+
+- 「自動」はWebAssemblyを使い、ページが禁じているときだけJavaScriptを使います。どちらも結果は同じです。実際の実行先は「計算の実行先」で分かります。
+- 有限の数にならない結果や、数にならない値の比較があると、計算全体が失敗します。エラーには、その項目の番号（0から）が出ます。
+- 停止ボタン、緑の旗、クローンの削除で計算を取り消します。このとき、終わったら呼ぶ関数は呼びません。
+
+## 条件と安全性
+
+- 関数のブロックを読むため、サンドボックスなしで動きます。
+- 作品にTurboWarp-Named-Functions 0.20.0以降が必要です。
+- 配列は10万件まで、待てる計算は16個まで、1つの計算は30秒までです。
+- 引数は `type` だけを調べ、Schemaのほかの制限は調べません。
+- WebGPUと、手書きのWebAssembly・WGSLは計画中で、まだ使えません（[設計](docs/design.ja.md)）。
+
+## 読み込み方
+
+npmで初版を公開した後は、`https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-compute@0.1.0/dist/compute.js` をサンドボックスなしで読み込みます。それまでは、ビルドした `dist/compute.js` を使います。
+
+各ブロックの詳細は[ブロック一覧（英語）](README.md#block-reference)にあります。
+
+## 開発
+
+```bash
+pnpm install
+pnpm run check
+pnpm run test:browser
+```
+
+## ライセンス
+
+MPL-2.0。同梱するComlinkはApache License 2.0です（[docs/NOTICES.txt](docs/NOTICES.txt)）。

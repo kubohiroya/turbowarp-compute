@@ -1,0 +1,9 @@
+{
+  "baseURL": "https://kubohiroya.github.io/turbowarp-compute/",
+  "extension": {
+    "id": "kubohiroyacompute",
+    "bundle": "dist/compute.js",
+    "unsandboxed": true
+  },
+  "samples": []
+}

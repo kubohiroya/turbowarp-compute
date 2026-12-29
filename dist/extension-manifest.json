@@ -1,0 +1,161 @@
+{
+  "formatVersion": 1,
+  "id": "kubohiroyacompute",
+  "blocks": [
+    {
+      "opcode": "canConvert",
+      "blockType": "BOOLEAN",
+      "arguments": [
+        {
+          "id": "FUNCTION",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
+      "opcode": "cancelTask",
+      "blockType": "COMMAND",
+      "arguments": [
+        {
+          "id": "TASK",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
+      "opcode": "lastError",
+      "blockType": "REPORTER",
+      "arguments": []
+    },
+    {
+      "opcode": "lastTask",
+      "blockType": "REPORTER",
+      "arguments": []
+    },
+    {
+      "opcode": "promiseCount",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "ARGS",
+          "type": "STRING"
+        },
+        {
+          "id": "COUNT",
+          "type": "NUMBER"
+        },
+        {
+          "id": "ENGINE",
+          "type": "STRING",
+          "menu": "engines"
+        },
+        {
+          "id": "FUNCTION",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
+      "opcode": "promiseItems",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "ARGS",
+          "type": "STRING"
+        },
+        {
+          "id": "ENGINE",
+          "type": "STRING",
+          "menu": "engines"
+        },
+        {
+          "id": "FUNCTION",
+          "type": "STRING"
+        },
+        {
+          "id": "ITEMS",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
+      "opcode": "startCount",
+      "blockType": "COMMAND",
+      "arguments": [
+        {
+          "id": "ARGS",
+          "type": "STRING"
+        },
+        {
+          "id": "COUNT",
+          "type": "NUMBER"
+        },
+        {
+          "id": "ENGINE",
+          "type": "STRING",
+          "menu": "engines"
+        },
+        {
+          "id": "FUNCTION",
+          "type": "STRING"
+        },
+        {
+          "id": "THEN",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
+      "opcode": "startItems",
+      "blockType": "COMMAND",
+      "arguments": [
+        {
+          "id": "ARGS",
+          "type": "STRING"
+        },
+        {
+          "id": "ENGINE",
+          "type": "STRING",
+          "menu": "engines"
+        },
+        {
+          "id": "FUNCTION",
+          "type": "STRING"
+        },
+        {
+          "id": "ITEMS",
+          "type": "STRING"
+        },
+        {
+          "id": "THEN",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
+      "opcode": "taskInfo",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "INFO",
+          "type": "STRING",
+          "menu": "taskInfo"
+        },
+        {
+          "id": "TASK",
+          "type": "STRING"
+        }
+      ]
+    }
+  ],
+  "menus": [
+    {
+      "id": "engines",
+      "acceptReporters": true
+    },
+    {
+      "id": "taskInfo",
+      "acceptReporters": true
+    }
+  ]
+}

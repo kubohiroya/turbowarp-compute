@@ -1,0 +1,197 @@
+{
+  "extensionName": "Compute",
+  "blocks": [
+    {
+      "opcode": "startItems",
+      "blockType": "COMMAND",
+      "text": "start computing [FUNCTION] for each item of [ITEMS] arguments [ARGS] on [ENGINE] then call [THEN]",
+      "description": "Calls a named function once for every number (or boolean) of a JSON array, in Workers, and goes on at once. When all are done, THEN is called with the arguments `result` (the array of results), `error` (empty text, or what went wrong) and `task`; those it does not declare are left out. The arguments that ARGS leaves out receive, in the order of the definition, the item and its number, counted from 0.",
+      "arguments": {
+        "FUNCTION": {
+          "type": "STRING",
+          "defaultValue": "double"
+        },
+        "ITEMS": {
+          "type": "STRING",
+          "defaultValue": "[1,2,3]"
+        },
+        "ARGS": {
+          "type": "STRING",
+          "defaultValue": "{}"
+        },
+        "ENGINE": {
+          "type": "STRING",
+          "defaultValue": "auto",
+          "menu": "engines"
+        },
+        "THEN": {
+          "type": "STRING",
+          "defaultValue": "show result"
+        }
+      }
+    },
+    {
+      "opcode": "startCount",
+      "blockType": "COMMAND",
+      "text": "start computing [FUNCTION] for [COUNT] numbers from 0 arguments [ARGS] on [ENGINE] then call [THEN]",
+      "description": "The same without an array: the items are the numbers from 0 to COUNT - 1.",
+      "arguments": {
+        "FUNCTION": {
+          "type": "STRING",
+          "defaultValue": "double"
+        },
+        "COUNT": {
+          "type": "NUMBER",
+          "defaultValue": 10
+        },
+        "ARGS": {
+          "type": "STRING",
+          "defaultValue": "{}"
+        },
+        "ENGINE": {
+          "type": "STRING",
+          "defaultValue": "auto",
+          "menu": "engines"
+        },
+        "THEN": {
+          "type": "STRING",
+          "defaultValue": "show result"
+        }
+      }
+    },
+    {
+      "opcode": "promiseItems",
+      "blockType": "REPORTER",
+      "text": "start computing [FUNCTION] for each item of [ITEMS] arguments [ARGS] on [ENGINE]",
+      "description": "Starts a task and reports a reference that the `await` blocks of TurboWarp-Named-Functions take. Awaiting it gives the array of results.",
+      "arguments": {
+        "FUNCTION": {
+          "type": "STRING",
+          "defaultValue": "double"
+        },
+        "ITEMS": {
+          "type": "STRING",
+          "defaultValue": "[1,2,3]"
+        },
+        "ARGS": {
+          "type": "STRING",
+          "defaultValue": "{}"
+        },
+        "ENGINE": {
+          "type": "STRING",
+          "defaultValue": "auto",
+          "menu": "engines"
+        }
+      }
+    },
+    {
+      "opcode": "promiseCount",
+      "blockType": "REPORTER",
+      "text": "start computing [FUNCTION] for [COUNT] numbers from 0 arguments [ARGS] on [ENGINE]",
+      "description": "The same for the numbers from 0 to COUNT - 1.",
+      "arguments": {
+        "FUNCTION": {
+          "type": "STRING",
+          "defaultValue": "double"
+        },
+        "COUNT": {
+          "type": "NUMBER",
+          "defaultValue": 10
+        },
+        "ARGS": {
+          "type": "STRING",
+          "defaultValue": "{}"
+        },
+        "ENGINE": {
+          "type": "STRING",
+          "defaultValue": "auto",
+          "menu": "engines"
+        }
+      }
+    },
+    {
+      "opcode": "lastTask",
+      "blockType": "REPORTER",
+      "text": "last started task",
+      "description": "Reports the number of the task that was started last.",
+      "arguments": {}
+    },
+    {
+      "opcode": "taskInfo",
+      "blockType": "REPORTER",
+      "text": "[INFO] of task [TASK]",
+      "description": "Reports the state (queued, running, done, failed or cancelled), the percentage done, the engine that really ran (wasm or js), the time in milliseconds, or the error of a task. The last 100 finished tasks are kept.",
+      "arguments": {
+        "INFO": {
+          "type": "STRING",
+          "defaultValue": "state",
+          "menu": "taskInfo"
+        },
+        "TASK": {
+          "type": "STRING",
+          "defaultValue": ""
+        }
+      }
+    },
+    {
+      "opcode": "cancelTask",
+      "blockType": "COMMAND",
+      "text": "cancel task [TASK]",
+      "description": "Stops a task. Its function in `then call` is not called; an `await` for it reports an error.",
+      "arguments": {
+        "TASK": {
+          "type": "STRING",
+          "defaultValue": ""
+        }
+      }
+    },
+    {
+      "opcode": "canConvert",
+      "blockType": "BOOLEAN",
+      "text": "can function [FUNCTION] be converted?",
+      "description": "Reports whether the blocks of a function can be converted. If not, `last compute error` names the block in the way.",
+      "arguments": {
+        "FUNCTION": {
+          "type": "STRING",
+          "defaultValue": "double"
+        }
+      }
+    },
+    {
+      "opcode": "lastError",
+      "blockType": "REPORTER",
+      "text": "last compute error",
+      "description": "Reports why the last start or conversion check failed, or empty text.",
+      "arguments": {}
+    }
+  ],
+  "menus": {
+    "engines": {
+      "acceptReporters": true,
+      "items": [
+        {
+          "text": "auto",
+          "value": "auto"
+        },
+        {
+          "text": "WebAssembly",
+          "value": "wasm"
+        },
+        {
+          "text": "JavaScript",
+          "value": "js"
+        }
+      ]
+    },
+    "taskInfo": {
+      "acceptReporters": true,
+      "items": [
+        "state",
+        "progress",
+        "engine",
+        "time",
+        "error"
+      ]
+    }
+  }
+}

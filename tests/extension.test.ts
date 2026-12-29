@@ -1,0 +1,236 @@
+import {beforeEach, describe, expect, it, vi} from 'vitest';
+import definitions from '../src/block-definitions.json' with {type: 'json'};
+import {bundleModuleMetadata, createExtension} from '../src/bundle-module.js';
+import {ComputeError} from '../src/errors.js';
+import {createJsEngine} from '../src/engine-js.js';
+import {ComputeExtension} from '../src/extension.js';
+import {FUNCTION_CALLS_PORT, type FunctionSource, type SavedBlocks} from '../src/function-port.js';
+import {japaneseLabels} from '../src/japanese-labels.js';
+import type {TaskCallbacks, TaskManager, TaskOutcome, TaskRequest} from '../src/manager.js';
+import type {ScratchApi} from '../src/runtime-api.js';
+import {arg, give, op, port, save, source} from './helpers.js';
+
+const util = {target: {id: 'cat'}};
+const functions: Record<string, {source: FunctionSource; blocks: SavedBlocks}> = {};
+const define = (made: FunctionSource, ...script: Parameters<typeof save>[0]) => {
+  functions[made.name] = {source: {...made, targetId: made.name}, blocks: save(script)};
+};
+let listeners: Record<string, (value?: unknown) => void>;
+let calls: {callee: string; args: unknown; targetId: string}[];
+let adopted: Promise<unknown>[];
+let submitted: {request: TaskRequest; callbacks: TaskCallbacks; settled: boolean}[];
+let gone: Set<string>;
+let extension: ComputeExtension;
+let runtime: Record<string | symbol, unknown>;
+
+/** Works a task out at once when the test asks for it. */
+function finish(index = submitted.length - 1, failure?: ComputeError): void {
+  const entry = submitted[index]!;
+  if (entry.settled) return;
+  entry.settled = true;
+  const {request: {kernel, input, args}, callbacks} = entry;
+  const stats = {totalMs: 1.234, workMs: 1, engine: 'wasm' as const};
+  let outcome: TaskOutcome;
+  if (failure) outcome = {state: failure.code === 'CANCELLED' ? 'cancelled' : 'failed', error: failure, stats};
+  else {
+    const count = 'items' in input ? input.items.length : input.count;
+    const result = createJsEngine(kernel)({start: 0, count, args, ...('items' in input ? {items: input.items} : {})});
+    if (!('values' in result)) throw new Error('fault');
+    outcome = {state: 'done', values: result.values, stats};
+  }
+  callbacks.onSettled(outcome);
+}
+
+function host(language: string, extra: Partial<ScratchApi> = {}): ScratchApi {
+  const translate = Object.assign((message: string | {default: string}) => (typeof message === 'string' ? message : message.default), {language});
+  return {
+    extensions: {unsandboxed: true, register: vi.fn()},
+    BlockType: {COMMAND: 'command', REPORTER: 'reporter', BOOLEAN: 'Boolean', HAT: 'hat'},
+    ArgumentType: {STRING: 'string', NUMBER: 'number', BOOLEAN: 'Boolean'},
+    Cast: {toString: String, toNumber: (value) => Number(value) || 0, toBoolean: Boolean},
+    translate, ...extra
+  };
+}
+
+beforeEach(() => {
+  listeners = {}; calls = []; adopted = []; submitted = []; gone = new Set();
+  define(source({x: 'number', by: 'number'}, 'scale'), give(op('multiply', arg('x'), arg('by'))));
+  define(source({x: 'number', at: 'number'}, 'place'), give(op('add', op('multiply', arg('x'), 100), arg('at'))));
+  define(source({x: 'integer'}, 'big'), give(op('gt', arg('x'), 5)));
+  define({...source({x: 'number'}, 'half'), returns: {type: 'integer'}}, give(op('divide', arg('x'), 2)));
+  define({...source({x: 'number'}, 'texty'), returns: {type: 'string'}}, give(arg('x')));
+  define(source({x: 'number'}, 'random'), give({opcode: 'operator_random'}));
+  define(source({result: 'array', error: 'string', task: 'number'}, 'show'));
+  define(source({result: 'array'}, 'brief'));
+  runtime = {
+    on: (event: string, listener: (value?: unknown) => void) => { listeners[event] = listener; },
+    getTargetById: (id: string) => (gone.has(id) ? undefined : {id, blocks: {_blocks: functions[id]?.blocks ?? {}}}),
+    [FUNCTION_CALLS_PORT]: {
+      ...port,
+      resolve: (callee: string) => functions[callee]?.source,
+      call: (callee: string, args: unknown, targetId: string) => {
+        calls.push({callee, args, targetId});
+        return functions[callee] ? Promise.resolve('') : Promise.reject(new Error(`Unknown function: ${callee}`));
+      },
+      adopt: (promise: Promise<unknown>) => { adopted.push(promise); promise.catch(() => {}); return {$promise: 'p_1'}; }
+    }
+  };
+  const manager = {
+    submit(request: TaskRequest, callbacks: TaskCallbacks) {
+      const index = submitted.push({request, callbacks, settled: false}) - 1;
+      return {id: index, cancel: () => finish(index, new ComputeError('CANCELLED', 'cancelled'))};
+    },
+    cancelAll: () => submitted.forEach((_, index) => finish(index, new ComputeError('CANCELLED', 'stopped'))),
+    release: vi.fn()
+  };
+  extension = new ComputeExtension(host('en', {vm: {runtime: runtime as never}}), manager as unknown as TaskManager);
+});
+const start = (FUNCTION: string, ITEMS: unknown, ARGS = '{}', THEN = 'show', ENGINE = 'auto') =>
+  extension.startItems({FUNCTION, ITEMS, ARGS, THEN, ENGINE}, util);
+const info = (INFO: string, TASK: unknown = extension.lastTask()) => extension.taskInfo({TASK, INFO});
+
+describe('starting a task', () => {
+  it('goes on at once and calls the function with the results later', () => {
+    start('scale', '[1,2,3]', '{"by":10}');
+    expect([calls.length, info('state'), extension.lastError()]).toEqual([0, 'queued', '']);
+    submitted[0]!.callbacks.onStarted!();
+    submitted[0]!.callbacks.onProgress!(1, 3);
+    expect([info('state'), info('progress')]).toEqual(['running', 33]);
+    finish();
+    expect(calls).toEqual([{callee: 'show', targetId: 'cat', args: {result: [10, 20, 30], error: '', task: 1}}]);
+    expect(['state', 'progress', 'engine', 'time', 'error', 'other'].map((name) => info(name))).toEqual(['done', 100, 'wasm', 1.2, '', '']);
+  });
+
+  it('passes only what the function to call declares', () => {
+    start('scale', '[1]', '{"by":2}', 'brief');
+    finish();
+    expect(calls[0]!.args).toEqual({result: [2]});
+  });
+
+  it('gives the arguments left out the item and its number', () => {
+    start('place', '[7,8]');
+    finish();
+    extension.startCount({FUNCTION: 'place', COUNT: 3, ARGS: '{}', THEN: 'show', ENGINE: 'js'}, util);
+    expect(submitted[1]!.request).toMatchObject({engine: 'js', input: {count: 3}, kernel: {bindings: ['item', 'index']}});
+    finish();
+    expect(calls.map(({args}) => (args as {result: unknown}).result)).toEqual([[700, 801], [0, 101, 202]]);
+    start('place', '[7,8]', '{"x":1}');
+    finish();
+    expect(calls[2]!.args).toMatchObject({result: [107, 108]});
+  });
+
+  it('reports booleans as booleans', () => {
+    start('big', [5, 6]);
+    finish();
+    expect(calls[0]!.args).toMatchObject({result: [false, true]});
+  });
+
+  it('hands a reference to the await blocks', async () => {
+    const args = {FUNCTION: 'scale', ITEMS: '[4]', ARGS: '{"by":2}', ENGINE: 'auto'};
+    expect(extension.promiseItems(args, util)).toBe('{"$promise":"p_1"}');
+    finish();
+    await expect(adopted[0]).resolves.toEqual([8]);
+    extension.promiseItems(args, util);
+    extension.cancelTask({TASK: extension.lastTask()});
+    await expect(adopted[1]).rejects.toThrow('CANCELLED');
+    extension.promiseCount({FUNCTION: 'random', COUNT: 1, ARGS: '{}', ENGINE: 'auto'}, util);
+    await expect(adopted[2]).rejects.toThrow('NOT_CONVERTIBLE');
+    expect(calls).toEqual([]);
+  });
+
+  it.each([
+    ['nowhere', '[1]', '{}', 'INVALID_INPUT: There is no function nowhere here.'],
+    ['random', '[1]', '{}', 'NOT_CONVERTIBLE: This block cannot be converted (block b2, operator_random).'],
+    ['texty', '[1]', '{}', 'NOT_CONVERTIBLE: texty is defined to return "string"'],
+    ['scale', 'pear', '{}', 'INVALID_INPUT: The items must be JSON.'],
+    ['scale', '{}', '{}', 'INVALID_INPUT: The items must be a JSON array.'],
+    ['scale', '[1,"2"]', '{}', 'INVALID_INPUT: Item 1 (from 0) must be a number.'],
+    ['big', '[1,2.5]', '{}', 'INVALID_INPUT: Item 1 (from 0) must be a whole number.'],
+    ['scale', '[1]', '[]', 'INVALID_INPUT: The arguments must be a JSON object.'],
+    ['scale', '[1]', '{"by":true}', 'INVALID_INPUT: Argument by must be a number.'],
+    ['scale', '[1]', '{"z":1}', 'INVALID_INPUT: scale has no argument z.'],
+    ['scale', '[1]', '{"x":1,"by":1}', '0 are left out'],
+    ['scale', Array(100_001).fill(1), '{}', 'LIMIT: 100001 items']
+  ])('reports %s that cannot start to the same function', async (name, items, args, message) => {
+    start(name, items, args);
+    expect(extension.lastError()).toContain(message);
+    expect(calls).toEqual([]);
+    await Promise.resolve();
+    expect(calls[0]).toMatchObject({callee: 'show', args: {result: [], error: extension.lastError(), task: 1}});
+    expect([info('state'), info('error'), submitted.length]).toEqual(['failed', extension.lastError(), 0]);
+  });
+
+  it('refuses counts and engines that make no sense', () => {
+    for (const [COUNT, ENGINE] of [[-1, 'auto'], [1.5, 'auto'], [1, 'gpu']] as const) {
+      extension.startCount({FUNCTION: 'place', COUNT, ARGS: '{}', THEN: 'show', ENGINE}, util);
+      expect(extension.lastError()).toContain('INVALID_INPUT');
+    }
+  });
+
+  it('keeps the promise of a whole number', () => {
+    start('half', '[2,3]');
+    finish();
+    expect(calls[0]!.args).toMatchObject({result: [], error: 'NUMERIC: Item 1 (from 0) gives 1.5, not a whole number.'});
+  });
+});
+
+describe('when a task ends without a call', () => {
+  it('is after cancelling, stopping, and deleting the clone', () => {
+    start('scale', '[1]', '{"by":1}');
+    extension.cancelTask({TASK: '1'});
+    expect(info('state')).toBe('cancelled');
+    start('scale', '[1]', '{"by":1}');
+    listeners.PROJECT_STOP_ALL!();
+    expect(info('state')).toBe('cancelled');
+    start('scale', '[1]', '{"by":1}');
+    listeners.targetWasRemoved!({id: 'dog'});
+    expect(info('state')).toBe('queued');
+    listeners.targetWasRemoved!({id: 'cat'});
+    expect(info('state')).toBe('cancelled');
+    start('scale', '[1]', '{"by":1}');
+    gone.add('cat');
+    finish();
+    expect(calls).toEqual([]);
+    extension.cancelTask({TASK: 99});
+  });
+
+  it('tells when the function to call fails', async () => {
+    start('scale', '[1]', '{"by":1}', 'missing');
+    finish();
+    await vi.waitFor(() => expect(extension.lastError()).toContain('Unknown function: missing'));
+  });
+});
+
+describe('the blocks', () => {
+  it('check a function without running it', () => {
+    expect(extension.canConvert({FUNCTION: 'scale'}, util)).toBe(true);
+    expect(extension.lastError()).toBe('');
+    expect(extension.canConvert({FUNCTION: 'random'}, util)).toBe(false);
+    expect(extension.lastError()).toContain('operator_random');
+  });
+
+  it('ask for Named Functions when it is not there', () => {
+    delete runtime[FUNCTION_CALLS_PORT];
+    expect(extension.canConvert({FUNCTION: 'scale'}, util)).toBe(false);
+    expect(extension.lastError()).toContain('TurboWarp-Named-Functions');
+    expect(extension.promiseItems({FUNCTION: 'scale', ITEMS: '[]', ARGS: '{}', ENGINE: 'auto'}, util)).toBe('');
+  });
+
+  it('forget old tasks', () => {
+    for (let count = 0; count < 105; count++) { start('scale', '[1]', '{"by":1}'); finish(); }
+    expect([info('state', 1), info('state', 105)]).toEqual(['', 'done']);
+  });
+
+  it('have a method, a Japanese label and the same arguments in both languages', () => {
+    const names = (text: string) => [...text.matchAll(/\[([A-Z]+)\]/gu)].map((match) => match[1]).sort();
+    for (const block of definitions.blocks) {
+      expect(extension[block.opcode as keyof ComputeExtension]).toBeTypeOf('function');
+      expect(names(japaneseLabels[block.opcode]!)).toEqual(names(block.text));
+      expect(Object.keys(block.arguments).sort()).toEqual(names(block.text));
+    }
+    const japanese = createExtension(host('ja')).getInfo() as {blocks: {text: string}[]; menus: {taskInfo: {items: {text: string}[]}}};
+    expect(japanese.blocks[6]!.text).toBe('計算 [TASK] を取り消す');
+    expect(japanese.menus.taskInfo.items[0]!.text).toBe('状態');
+    expect(bundleModuleMetadata).toEqual({formatVersion: 1, id: 'kubohiroyacompute', unsandboxed: 'required'});
+  });
+});

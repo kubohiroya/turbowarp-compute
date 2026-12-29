@@ -1,0 +1,84 @@
+import { ComputeError } from './errors.js';
+import type { Kernel } from './kernel.js';
+import type { EngineChoice, EngineName } from './worker.js';
+export interface TaskRequest {
+    kernel: Kernel;
+    /** Values of the items, or how many items there are when an item is its own number. Do not change it afterwards. */
+    input: {
+        items: Float64Array<ArrayBuffer>;
+    } | {
+        count: number;
+    };
+    args: readonly number[];
+    engine: EngineChoice;
+    /** Counted from when the first range starts. Default 30 seconds. */
+    timeoutMs?: number;
+}
+export interface TaskStats {
+    /** The engine that really ran, once it is known. */
+    engine?: EngineName;
+    /** From `submit` to the end. */
+    totalMs: number;
+    /** Time spent in the Workers, added up. */
+    workMs: number;
+}
+export type TaskOutcome = {
+    state: 'done';
+    values: Float64Array<ArrayBuffer>;
+    stats: TaskStats;
+} | {
+    state: 'failed' | 'cancelled';
+    error: ComputeError;
+    stats: TaskStats;
+};
+export interface TaskCallbacks {
+    /** A Worker took the first range. This may be before `submit` returned. */
+    onStarted?(): void;
+    onProgress?(done: number, total: number): void;
+    /** Called once for every task, never before `submit` or `cancel` returned. */
+    onSettled(outcome: TaskOutcome): void;
+}
+export interface TaskHandle {
+    readonly id: number;
+    cancel(reason?: string): void;
+}
+export interface TaskManagerOptions {
+    createWorker: () => Worker;
+    /** Default: the logical processors but one, from 1 to 4. */
+    workers?: number;
+    /** An unused Worker ends after this time. Default 30 seconds. */
+    idleMs?: number;
+    /** Tasks that have not settled. Default 16. */
+    maxTasks?: number;
+    now?: () => number;
+}
+export declare const DEFAULT_TIMEOUT_MS = 30000;
+/**
+ * Shares the ranges of tasks out to a few Workers and puts the results back together. It runs on the main
+ * thread, where it only keeps the books: a Worker that does not answer can always be ended from here.
+ */
+export declare class TaskManager {
+    private readonly options;
+    private readonly tasks;
+    private readonly slots;
+    private readonly kernelIds;
+    private readonly size;
+    private readonly now;
+    private nextId;
+    constructor(options: TaskManagerOptions);
+    get pendingTasks(): number;
+    get liveWorkers(): number;
+    submit(request: TaskRequest, callbacks: TaskCallbacks): TaskHandle;
+    cancelAll(reason: string): void;
+    /** Cancels everything and ends every Worker. The manager can still be used and then starts new ones. */
+    release(reason?: string): void;
+    private kernelId;
+    /** Gives waiting ranges to free Workers, one task after the other. */
+    private pump;
+    private start;
+    private run;
+    private accept;
+    private settle;
+    private free;
+    private end;
+}

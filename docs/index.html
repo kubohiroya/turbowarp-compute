@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>TurboWarp-Compute</title>
+  <style>
+    :root{color-scheme:light dark;--fg:#222;--bg:#fff;--code-bg:#f3f3f3;--pre-bg:#f6f8fa}
+    @media (prefers-color-scheme:dark){:root{--fg:#e7eaf2;--bg:#12141a;--code-bg:#242833;--pre-bg:#1b1e26}}
+    body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;max-width:900px;margin:0 auto;padding:2rem;line-height:1.6;color:var(--fg);background:var(--bg)}
+    code{background:var(--code-bg);padding:.1em .3em;border-radius:.25em}
+    pre{background:var(--pre-bg);padding:1rem;overflow:auto;border-radius:.5rem}
+  </style>
+<link rel="stylesheet" href="assets/package-overview.css">
+<link rel="alternate" hreflang="ja" href="ja/">
+</head>
+<body>
+  <section class="package-overview" data-package-overview aria-labelledby="overview-purpose">
+    <div class="overview-panel">
+      <p class="overview-name">Compute</p>
+      <h1 class="overview-purpose" id="overview-purpose">Run one function on thousands of numbers.</h1>
+      <div class="overview-example" role="img" aria-label="A function made of blocks runs on many numbers in several Workers, and an array of results comes back.">
+        <span class="overview-value">function<br>+ numbers</span>
+        <span aria-hidden="true">→</span>
+        <span class="overview-value overview-result">results</span>
+      </div>
+    </div>
+  </section>
+  <noscript><p><a href="ja/" hreflang="ja" lang="ja">日本語</a></p></noscript>
+  <p>The blocks of a function are converted to WebAssembly and shared out to Workers. The project keeps running, and a function of your choice receives the results.</p>
+  <ul>
+    <li><a href="https://github.com/kubohiroya/turbowarp-compute#readme">How to use it, and which blocks can be converted</a></li>
+    <li><a href="https://github.com/kubohiroya/turbowarp-compute#block-reference">Block reference</a></li>
+  </ul>
+  <p>It needs <a href="https://github.com/kubohiroya/turbowarp-named-functions">TurboWarp-Named-Functions</a> 0.20.0 or newer.</p>
+<!-- The shared TurboWarp Plus header. It inserts itself at the top of the
+     page in a shadow root, so it cannot disturb the styles below. -->
+<script type="module"
+        src="https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-plus-site-header@0.4.0/dist/auto.js"></script>
+</body>
+</html>

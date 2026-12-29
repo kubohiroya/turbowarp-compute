@@ -1,0 +1,19 @@
+/** Japanese labels, by opcode or menu text. Chosen here because `Scratch.translate.setup` replaces those of other extensions. */
+export const japaneseLabels = {
+    startItems: '計算を開始 関数 [FUNCTION] を [ITEMS] の各項目に 引数 [ARGS] 実行先 [ENGINE] 終わったら [THEN] を呼ぶ',
+    startCount: '計算を開始 関数 [FUNCTION] を 0 から [COUNT] 個の番号に 引数 [ARGS] 実行先 [ENGINE] 終わったら [THEN] を呼ぶ',
+    promiseItems: '計算を開始 関数 [FUNCTION] を [ITEMS] の各項目に 引数 [ARGS] 実行先 [ENGINE]',
+    promiseCount: '計算を開始 関数 [FUNCTION] を 0 から [COUNT] 個の番号に 引数 [ARGS] 実行先 [ENGINE]',
+    lastTask: '最後に開始した計算',
+    taskInfo: '計算 [TASK] の [INFO]',
+    cancelTask: '計算 [TASK] を取り消す',
+    canConvert: '関数 [FUNCTION] は変換できる？',
+    lastError: '計算の最後のエラー'
+};
+export const japaneseMenuTexts = {
+    auto: '自動', state: '状態', progress: '進み（%）', engine: '実行先', time: '時間（ミリ秒）', error: 'エラー'
+};
+export function isJapanese(translate) {
+    const language = translate.language;
+    return typeof language === 'string' && /^ja\b/iu.test(language);
+}

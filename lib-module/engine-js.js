@@ -1,0 +1,143 @@
+import { scratchMath, scratchMod } from './scratch-math.js';
+/**
+ * Runs a program as nested functions. It is the reference for the other engines, and needs no code
+ * generation, so it also works on a page that forbids `eval` and WebAssembly.
+ */
+export function createJsEngine({ program, bindings }) {
+    const { params, locals } = program;
+    const values = new Float64Array(params.length + locals.length);
+    const body = compileStack(program.body, params.length);
+    return ({ start, count, items, args }) => {
+        const results = new Float64Array(count);
+        for (let at = 0; at < count; at++) {
+            values.fill(0, params.length);
+            bindings.forEach((binding, index) => {
+                values[index] = binding === 'index' ? start + at
+                    : binding === 'item' ? (items ? items[at] : start + at) : args[binding.arg];
+            });
+            try {
+                results[at] = finite(body(values));
+            }
+            catch (error) {
+                if (error === FAULT)
+                    return { fault: start + at };
+                throw error;
+            }
+        }
+        return { values: results };
+    };
+}
+const FAULT = Symbol('A number that cannot be used');
+const clean = (value) => (value !== value ? 0 : value);
+function known(value) {
+    if (value !== value)
+        throw FAULT;
+    return value;
+}
+function finite(value) {
+    if (!Number.isFinite(value))
+        throw FAULT;
+    return value;
+}
+function compileStack(statements, firstLocal) {
+    const steps = statements.map((statement) => compileStatement(statement, firstLocal));
+    return (values) => {
+        for (const step of steps) {
+            const result = step(values);
+            if (result !== undefined)
+                return result;
+        }
+        return undefined;
+    };
+}
+function compileStatement(statement, firstLocal) {
+    const expression = (value) => compileExpression(value, firstLocal);
+    switch (statement.op) {
+        case 'set': {
+            const value = expression(statement.value);
+            const index = firstLocal + statement.index;
+            return (values) => { values[index] = value(values); return undefined; };
+        }
+        case 'if': {
+            const condition = expression(statement.condition);
+            const then = compileStack(statement.then, firstLocal);
+            const otherwise = compileStack(statement.otherwise, firstLocal);
+            return (values) => (condition(values) ? then(values) : otherwise(values));
+        }
+        case 'until': {
+            const condition = expression(statement.condition);
+            const body = compileStack(statement.body, firstLocal);
+            return (values) => {
+                while (!condition(values)) {
+                    const result = body(values);
+                    if (result !== undefined)
+                        return result;
+                }
+                return undefined;
+            };
+        }
+        case 'repeat': {
+            const times = expression(statement.times);
+            const body = compileStack(statement.body, firstLocal);
+            return (values) => {
+                for (let left = clean(times(values)); left >= 0.5; left--) {
+                    const result = body(values);
+                    if (result !== undefined)
+                        return result;
+                }
+                return undefined;
+            };
+        }
+        case 'return': return expression(statement.value);
+    }
+}
+function compileExpression(expression, firstLocal) {
+    const compile = (value) => compileExpression(value, firstLocal);
+    switch (expression.op) {
+        case 'const': {
+            const { value } = expression;
+            return () => value;
+        }
+        case 'true': return () => 1;
+        case 'false': return () => 0;
+        case 'param': {
+            const { index } = expression;
+            return (values) => values[index];
+        }
+        case 'local': {
+            const index = firstLocal + expression.index;
+            return (values) => values[index];
+        }
+        case 'number': return compile(expression.value);
+        case 'not': {
+            const value = compile(expression.value);
+            return (values) => value(values) ^ 1;
+        }
+        case 'math': {
+            const value = compile(expression.value);
+            const apply = scratchMath[expression.name];
+            return (values) => apply(clean(value(values)));
+        }
+    }
+    const left = compile(expression.left);
+    const right = compile(expression.right);
+    // Both sides are always worked out, as the blocks do.
+    switch (expression.op) {
+        case 'add': return (values) => clean(left(values)) + clean(right(values));
+        case 'subtract': return (values) => clean(left(values)) - clean(right(values));
+        case 'multiply': return (values) => clean(left(values)) * clean(right(values));
+        case 'divide': return (values) => clean(left(values)) / clean(right(values));
+        case 'mod': return (values) => scratchMod(clean(left(values)), clean(right(values)));
+        case 'lt': return (values) => compare(left(values), right(values), (a, b) => a < b);
+        case 'gt': return (values) => compare(left(values), right(values), (a, b) => a > b);
+        case 'equals': return (values) => compare(left(values), right(values), (a, b) => a === b);
+        case 'and': return (values) => left(values) & right(values);
+        case 'or': return (values) => left(values) | right(values);
+    }
+}
+/** Scratch compares a value that is not a number as text. Nothing here has text, so the task fails instead. */
+function compare(left, right, test) {
+    known(left);
+    known(right);
+    return test(left, right) ? 1 : 0;
+}
