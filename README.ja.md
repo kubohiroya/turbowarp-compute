@@ -6,6 +6,8 @@
 
 ブロックで書いた関数を、数千個の数にまとめて実行する拡張です。ブロックをWebAssemblyに変換して複数のWorkerで計算し、作品を止めずに、指定した関数へ結果を渡します。
 
+[マンデルブロのサンプルをTurboWarp Plus Editorで開く](https://kubohiroya.github.io/turbowarp-plus-editor/editor.html?lang=ja&project_url=https%3A%2F%2Fkubohiroya.github.io%2Fturbowarp-compute%2Fsamples%2Fmandelbrot.sb3) · [SB3をダウンロード](https://kubohiroya.github.io/turbowarp-compute/samples/mandelbrot.sb3)
+
 ## できること
 
 1. [TurboWarp-Named-Functions](https://github.com/kubohiroya/turbowarp-named-functions)で、数値か真偽値を受け取って1つ返す関数を定義します。
@@ -23,6 +25,8 @@
 ```
 
 `i` は渡す引数に書かれていないので、項目が入ります。書かない引数が2つなら、2つ目には項目の番号が入ります。
+
+結果を受け取る関数は、普通のスクリプトと同じ速さで動きます。数千個の点を一度に描くときは、サンプルのように「画面を再描画せずに実行する」カスタムブロックの中で繰り返します。そうしないと、途中から1フレームに1個ずつの描画になります。
 
 ### 変換できるブロック
 

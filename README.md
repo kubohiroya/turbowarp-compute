@@ -6,6 +6,8 @@ English | [日本語](README.ja.md)
 
 Run a function made of blocks on thousands of numbers at once. The blocks are converted to WebAssembly, shared out to Workers, and the results come back to a function of your choice while the project keeps running.
 
+[Open the Mandelbrot sample in TurboWarp Plus Editor](https://kubohiroya.github.io/turbowarp-plus-editor/editor.html?lang=en&project_url=https%3A%2F%2Fkubohiroya.github.io%2Fturbowarp-compute%2Fsamples%2Fmandelbrot.sb3) · [Download the SB3](https://kubohiroya.github.io/turbowarp-compute/samples/mandelbrot.sb3)
+
 ## What it does
 
 1. Define a function with [TurboWarp-Named-Functions](https://github.com/kubohiroya/turbowarp-named-functions) that takes numbers or booleans and returns one.
@@ -23,6 +25,8 @@ define function [draw]  arguments: result, error, task
 ```
 
 `i` is not among the given arguments, so it receives the item. If two are left out, the second receives the number of the item.
+
+The function that receives the results runs like any other script. To draw thousands of points at once, put the loop in a custom block that runs without screen refresh, as the sample does; otherwise most of them are drawn one per frame.
 
 ### Blocks that can be converted
 

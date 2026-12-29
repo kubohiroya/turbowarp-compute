@@ -5,5 +5,22 @@
     "bundle": "dist/compute.js",
     "unsandboxed": true
   },
-  "samples": []
+  "samples": [
+    {
+      "name": "mandelbrot",
+      "title": "Mandelbrot set in Workers",
+      "extensions": {
+        "pen": null,
+        "kubohiroyanamedfunctions": "https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-named-functions@0.22.0/dist/turbowarp-named-functions.js",
+        "lmsTempVars2": "https://extensions.turbowarp.org/Lily/TempVariables2.js"
+      },
+      "checks": [
+        {
+          "variable": "engine",
+          "equals": "wasm"
+        }
+      ],
+      "instructions": "The green flag draws the Mandelbrot set from 19200 results computed in Workers."
+    }
+  ]
 }

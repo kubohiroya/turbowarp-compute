@@ -1,0 +1,2642 @@
+{
+  "targets": [
+    {
+      "isStage": true,
+      "name": "Stage",
+      "variables": {
+        "engine": [
+          "engine",
+          ""
+        ],
+        "time": [
+          "time (ms)",
+          ""
+        ]
+      },
+      "lists": {},
+      "broadcasts": {},
+      "currentCostume": 0,
+      "sounds": [],
+      "volume": 100,
+      "blocks": {},
+      "comments": {},
+      "costumes": [
+        {
+          "assetId": "",
+          "name": "dark",
+          "bitmapResolution": 1,
+          "md5ext": "backdrop.svg",
+          "dataFormat": "svg",
+          "rotationCenterX": 240,
+          "rotationCenterY": 180
+        }
+      ],
+      "layerOrder": 0,
+      "tempo": 60,
+      "videoTransparency": 50,
+      "videoState": "on",
+      "textToSpeechLanguage": null
+    },
+    {
+      "isStage": false,
+      "name": "Plotter",
+      "variables": {},
+      "lists": {},
+      "broadcasts": {},
+      "currentCostume": 0,
+      "sounds": [],
+      "volume": 100,
+      "blocks": {
+        "b1": {
+          "opcode": "event_whenflagclicked",
+          "next": "b4",
+          "parent": null,
+          "inputs": {},
+          "fields": {},
+          "shadow": false,
+          "topLevel": true,
+          "x": 60,
+          "y": 60
+        },
+        "b2": {
+          "opcode": "kubohiroyacompute_startCount",
+          "next": null,
+          "parent": "b4",
+          "inputs": {
+            "FUNCTION": [
+              1,
+              [
+                10,
+                "escape"
+              ]
+            ],
+            "COUNT": [
+              1,
+              [
+                4,
+                "19200"
+              ]
+            ],
+            "ARGS": [
+              1,
+              [
+                10,
+                "{\"width\": 160, \"height\": 120, \"limit\": 200}"
+              ]
+            ],
+            "THEN": [
+              1,
+              [
+                10,
+                "draw"
+              ]
+            ],
+            "ENGINE": [
+              1,
+              "b3"
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b3": {
+          "opcode": "kubohiroyacompute_menu_engines",
+          "next": null,
+          "parent": "b2",
+          "inputs": {},
+          "fields": {
+            "engines": [
+              "auto",
+              null
+            ]
+          },
+          "shadow": true,
+          "topLevel": false
+        },
+        "b4": {
+          "opcode": "pen_clear",
+          "next": "b2",
+          "parent": "b1",
+          "inputs": {},
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b5": {
+          "opcode": "kubohiroyanamedfunctions_namedArgument",
+          "next": null,
+          "parent": "b7",
+          "inputs": {},
+          "fields": {},
+          "shadow": false,
+          "topLevel": false,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "blockInfo": {
+              "opcode": "namedArgument",
+              "blockType": "reporter",
+              "isDynamic": true,
+              "disableMonitor": true,
+              "text": "i",
+              "arguments": {},
+              "argumentName": "i"
+            }
+          }
+        },
+        "b6": {
+          "opcode": "kubohiroyanamedfunctions_namedArgument",
+          "next": null,
+          "parent": "b7",
+          "inputs": {},
+          "fields": {},
+          "shadow": false,
+          "topLevel": false,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "blockInfo": {
+              "opcode": "namedArgument",
+              "blockType": "reporter",
+              "isDynamic": true,
+              "disableMonitor": true,
+              "text": "width",
+              "arguments": {},
+              "argumentName": "width"
+            }
+          }
+        },
+        "b7": {
+          "opcode": "operator_mod",
+          "next": null,
+          "parent": "b8",
+          "inputs": {
+            "NUM1": [
+              3,
+              "b5",
+              [
+                4,
+                ""
+              ]
+            ],
+            "NUM2": [
+              3,
+              "b6",
+              [
+                4,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b8": {
+          "opcode": "operator_multiply",
+          "next": null,
+          "parent": "b10",
+          "inputs": {
+            "NUM1": [
+              1,
+              [
+                4,
+                "3"
+              ]
+            ],
+            "NUM2": [
+              3,
+              "b7",
+              [
+                4,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b9": {
+          "opcode": "kubohiroyanamedfunctions_namedArgument",
+          "next": null,
+          "parent": "b10",
+          "inputs": {},
+          "fields": {},
+          "shadow": false,
+          "topLevel": false,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "blockInfo": {
+              "opcode": "namedArgument",
+              "blockType": "reporter",
+              "isDynamic": true,
+              "disableMonitor": true,
+              "text": "width",
+              "arguments": {},
+              "argumentName": "width"
+            }
+          }
+        },
+        "b10": {
+          "opcode": "operator_divide",
+          "next": null,
+          "parent": "b11",
+          "inputs": {
+            "NUM1": [
+              3,
+              "b8",
+              [
+                4,
+                ""
+              ]
+            ],
+            "NUM2": [
+              3,
+              "b9",
+              [
+                4,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b11": {
+          "opcode": "operator_add",
+          "next": null,
+          "parent": "b12",
+          "inputs": {
+            "NUM1": [
+              1,
+              [
+                4,
+                "-2.25"
+              ]
+            ],
+            "NUM2": [
+              3,
+              "b10",
+              [
+                4,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b12": {
+          "opcode": "lmsTempVars2_setThreadVariable",
+          "next": "b21",
+          "parent": "b60",
+          "inputs": {
+            "VAR": [
+              1,
+              [
+                10,
+                "cx"
+              ]
+            ],
+            "STRING": [
+              3,
+              "b11",
+              [
+                10,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b13": {
+          "opcode": "kubohiroyanamedfunctions_namedArgument",
+          "next": null,
+          "parent": "b15",
+          "inputs": {},
+          "fields": {},
+          "shadow": false,
+          "topLevel": false,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "blockInfo": {
+              "opcode": "namedArgument",
+              "blockType": "reporter",
+              "isDynamic": true,
+              "disableMonitor": true,
+              "text": "i",
+              "arguments": {},
+              "argumentName": "i"
+            }
+          }
+        },
+        "b14": {
+          "opcode": "kubohiroyanamedfunctions_namedArgument",
+          "next": null,
+          "parent": "b15",
+          "inputs": {},
+          "fields": {},
+          "shadow": false,
+          "topLevel": false,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "blockInfo": {
+              "opcode": "namedArgument",
+              "blockType": "reporter",
+              "isDynamic": true,
+              "disableMonitor": true,
+              "text": "width",
+              "arguments": {},
+              "argumentName": "width"
+            }
+          }
+        },
+        "b15": {
+          "opcode": "operator_divide",
+          "next": null,
+          "parent": "b16",
+          "inputs": {
+            "NUM1": [
+              3,
+              "b13",
+              [
+                4,
+                ""
+              ]
+            ],
+            "NUM2": [
+              3,
+              "b14",
+              [
+                4,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b16": {
+          "opcode": "operator_mathop",
+          "next": null,
+          "parent": "b17",
+          "inputs": {
+            "NUM": [
+              3,
+              "b15",
+              [
+                4,
+                ""
+              ]
+            ]
+          },
+          "fields": {
+            "OPERATOR": [
+              "floor",
+              null
+            ]
+          },
+          "shadow": false,
+          "topLevel": false
+        },
+        "b17": {
+          "opcode": "operator_multiply",
+          "next": null,
+          "parent": "b19",
+          "inputs": {
+            "NUM1": [
+              1,
+              [
+                4,
+                "2.25"
+              ]
+            ],
+            "NUM2": [
+              3,
+              "b16",
+              [
+                4,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b18": {
+          "opcode": "kubohiroyanamedfunctions_namedArgument",
+          "next": null,
+          "parent": "b19",
+          "inputs": {},
+          "fields": {},
+          "shadow": false,
+          "topLevel": false,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "blockInfo": {
+              "opcode": "namedArgument",
+              "blockType": "reporter",
+              "isDynamic": true,
+              "disableMonitor": true,
+              "text": "height",
+              "arguments": {},
+              "argumentName": "height"
+            }
+          }
+        },
+        "b19": {
+          "opcode": "operator_divide",
+          "next": null,
+          "parent": "b20",
+          "inputs": {
+            "NUM1": [
+              3,
+              "b17",
+              [
+                4,
+                ""
+              ]
+            ],
+            "NUM2": [
+              3,
+              "b18",
+              [
+                4,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b20": {
+          "opcode": "operator_add",
+          "next": null,
+          "parent": "b21",
+          "inputs": {
+            "NUM1": [
+              1,
+              [
+                4,
+                "-1.125"
+              ]
+            ],
+            "NUM2": [
+              3,
+              "b19",
+              [
+                4,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b21": {
+          "opcode": "lmsTempVars2_setThreadVariable",
+          "next": "b22",
+          "parent": "b12",
+          "inputs": {
+            "VAR": [
+              1,
+              [
+                10,
+                "cy"
+              ]
+            ],
+            "STRING": [
+              3,
+              "b20",
+              [
+                10,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b22": {
+          "opcode": "lmsTempVars2_setThreadVariable",
+          "next": "b23",
+          "parent": "b21",
+          "inputs": {
+            "VAR": [
+              1,
+              [
+                10,
+                "x"
+              ]
+            ],
+            "STRING": [
+              1,
+              [
+                10,
+                "0"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b23": {
+          "opcode": "lmsTempVars2_setThreadVariable",
+          "next": "b24",
+          "parent": "b22",
+          "inputs": {
+            "VAR": [
+              1,
+              [
+                10,
+                "y"
+              ]
+            ],
+            "STRING": [
+              1,
+              [
+                10,
+                "0"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b24": {
+          "opcode": "lmsTempVars2_setThreadVariable",
+          "next": "b57",
+          "parent": "b23",
+          "inputs": {
+            "VAR": [
+              1,
+              [
+                10,
+                "n"
+              ]
+            ],
+            "STRING": [
+              1,
+              [
+                10,
+                "0"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b25": {
+          "opcode": "lmsTempVars2_getThreadVariable",
+          "next": null,
+          "parent": "b27",
+          "inputs": {
+            "VAR": [
+              1,
+              [
+                10,
+                "x"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b26": {
+          "opcode": "lmsTempVars2_getThreadVariable",
+          "next": null,
+          "parent": "b27",
+          "inputs": {
+            "VAR": [
+              1,
+              [
+                10,
+                "x"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b27": {
+          "opcode": "operator_multiply",
+          "next": null,
+          "parent": "b31",
+          "inputs": {
+            "NUM1": [
+              3,
+              "b25",
+              [
+                4,
+                ""
+              ]
+            ],
+            "NUM2": [
+              3,
+              "b26",
+              [
+                4,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b28": {
+          "opcode": "lmsTempVars2_getThreadVariable",
+          "next": null,
+          "parent": "b30",
+          "inputs": {
+            "VAR": [
+              1,
+              [
+                10,
+                "y"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b29": {
+          "opcode": "lmsTempVars2_getThreadVariable",
+          "next": null,
+          "parent": "b30",
+          "inputs": {
+            "VAR": [
+              1,
+              [
+                10,
+                "y"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b30": {
+          "opcode": "operator_multiply",
+          "next": null,
+          "parent": "b31",
+          "inputs": {
+            "NUM1": [
+              3,
+              "b28",
+              [
+                4,
+                ""
+              ]
+            ],
+            "NUM2": [
+              3,
+              "b29",
+              [
+                4,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b31": {
+          "opcode": "operator_subtract",
+          "next": null,
+          "parent": "b33",
+          "inputs": {
+            "NUM1": [
+              3,
+              "b27",
+              [
+                4,
+                ""
+              ]
+            ],
+            "NUM2": [
+              3,
+              "b30",
+              [
+                4,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b32": {
+          "opcode": "lmsTempVars2_getThreadVariable",
+          "next": null,
+          "parent": "b33",
+          "inputs": {
+            "VAR": [
+              1,
+              [
+                10,
+                "cx"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b33": {
+          "opcode": "operator_add",
+          "next": null,
+          "parent": "b34",
+          "inputs": {
+            "NUM1": [
+              3,
+              "b31",
+              [
+                4,
+                ""
+              ]
+            ],
+            "NUM2": [
+              3,
+              "b32",
+              [
+                4,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b34": {
+          "opcode": "lmsTempVars2_setThreadVariable",
+          "next": "b41",
+          "parent": "b57",
+          "inputs": {
+            "VAR": [
+              1,
+              [
+                10,
+                "next x"
+              ]
+            ],
+            "STRING": [
+              3,
+              "b33",
+              [
+                10,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b35": {
+          "opcode": "lmsTempVars2_getThreadVariable",
+          "next": null,
+          "parent": "b37",
+          "inputs": {
+            "VAR": [
+              1,
+              [
+                10,
+                "x"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b36": {
+          "opcode": "lmsTempVars2_getThreadVariable",
+          "next": null,
+          "parent": "b37",
+          "inputs": {
+            "VAR": [
+              1,
+              [
+                10,
+                "y"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b37": {
+          "opcode": "operator_multiply",
+          "next": null,
+          "parent": "b38",
+          "inputs": {
+            "NUM1": [
+              3,
+              "b35",
+              [
+                4,
+                ""
+              ]
+            ],
+            "NUM2": [
+              3,
+              "b36",
+              [
+                4,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b38": {
+          "opcode": "operator_multiply",
+          "next": null,
+          "parent": "b40",
+          "inputs": {
+            "NUM1": [
+              1,
+              [
+                4,
+                "2"
+              ]
+            ],
+            "NUM2": [
+              3,
+              "b37",
+              [
+                4,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b39": {
+          "opcode": "lmsTempVars2_getThreadVariable",
+          "next": null,
+          "parent": "b40",
+          "inputs": {
+            "VAR": [
+              1,
+              [
+                10,
+                "cy"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b40": {
+          "opcode": "operator_add",
+          "next": null,
+          "parent": "b41",
+          "inputs": {
+            "NUM1": [
+              3,
+              "b38",
+              [
+                4,
+                ""
+              ]
+            ],
+            "NUM2": [
+              3,
+              "b39",
+              [
+                4,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b41": {
+          "opcode": "lmsTempVars2_setThreadVariable",
+          "next": "b43",
+          "parent": "b34",
+          "inputs": {
+            "VAR": [
+              1,
+              [
+                10,
+                "y"
+              ]
+            ],
+            "STRING": [
+              3,
+              "b40",
+              [
+                10,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b42": {
+          "opcode": "lmsTempVars2_getThreadVariable",
+          "next": null,
+          "parent": "b43",
+          "inputs": {
+            "VAR": [
+              1,
+              [
+                10,
+                "next x"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b43": {
+          "opcode": "lmsTempVars2_setThreadVariable",
+          "next": "b44",
+          "parent": "b41",
+          "inputs": {
+            "VAR": [
+              1,
+              [
+                10,
+                "x"
+              ]
+            ],
+            "STRING": [
+              3,
+              "b42",
+              [
+                10,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b44": {
+          "opcode": "lmsTempVars2_changeThreadVariable",
+          "next": null,
+          "parent": "b43",
+          "inputs": {
+            "VAR": [
+              1,
+              [
+                10,
+                "n"
+              ]
+            ],
+            "NUM": [
+              1,
+              [
+                4,
+                "1"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b45": {
+          "opcode": "lmsTempVars2_getThreadVariable",
+          "next": null,
+          "parent": "b47",
+          "inputs": {
+            "VAR": [
+              1,
+              [
+                10,
+                "n"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b46": {
+          "opcode": "kubohiroyanamedfunctions_namedArgument",
+          "next": null,
+          "parent": "b47",
+          "inputs": {},
+          "fields": {},
+          "shadow": false,
+          "topLevel": false,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "blockInfo": {
+              "opcode": "namedArgument",
+              "blockType": "reporter",
+              "isDynamic": true,
+              "disableMonitor": true,
+              "text": "limit",
+              "arguments": {},
+              "argumentName": "limit"
+            }
+          }
+        },
+        "b47": {
+          "opcode": "operator_equals",
+          "next": null,
+          "parent": "b56",
+          "inputs": {
+            "OPERAND1": [
+              3,
+              "b45",
+              [
+                10,
+                ""
+              ]
+            ],
+            "OPERAND2": [
+              3,
+              "b46",
+              [
+                10,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b48": {
+          "opcode": "lmsTempVars2_getThreadVariable",
+          "next": null,
+          "parent": "b50",
+          "inputs": {
+            "VAR": [
+              1,
+              [
+                10,
+                "x"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b49": {
+          "opcode": "lmsTempVars2_getThreadVariable",
+          "next": null,
+          "parent": "b50",
+          "inputs": {
+            "VAR": [
+              1,
+              [
+                10,
+                "x"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b50": {
+          "opcode": "operator_multiply",
+          "next": null,
+          "parent": "b54",
+          "inputs": {
+            "NUM1": [
+              3,
+              "b48",
+              [
+                4,
+                ""
+              ]
+            ],
+            "NUM2": [
+              3,
+              "b49",
+              [
+                4,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b51": {
+          "opcode": "lmsTempVars2_getThreadVariable",
+          "next": null,
+          "parent": "b53",
+          "inputs": {
+            "VAR": [
+              1,
+              [
+                10,
+                "y"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b52": {
+          "opcode": "lmsTempVars2_getThreadVariable",
+          "next": null,
+          "parent": "b53",
+          "inputs": {
+            "VAR": [
+              1,
+              [
+                10,
+                "y"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b53": {
+          "opcode": "operator_multiply",
+          "next": null,
+          "parent": "b54",
+          "inputs": {
+            "NUM1": [
+              3,
+              "b51",
+              [
+                4,
+                ""
+              ]
+            ],
+            "NUM2": [
+              3,
+              "b52",
+              [
+                4,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b54": {
+          "opcode": "operator_add",
+          "next": null,
+          "parent": "b55",
+          "inputs": {
+            "NUM1": [
+              3,
+              "b50",
+              [
+                4,
+                ""
+              ]
+            ],
+            "NUM2": [
+              3,
+              "b53",
+              [
+                4,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b55": {
+          "opcode": "operator_gt",
+          "next": null,
+          "parent": "b56",
+          "inputs": {
+            "OPERAND1": [
+              3,
+              "b54",
+              [
+                10,
+                ""
+              ]
+            ],
+            "OPERAND2": [
+              1,
+              [
+                10,
+                "4"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b56": {
+          "opcode": "operator_or",
+          "next": null,
+          "parent": "b57",
+          "inputs": {
+            "OPERAND1": [
+              2,
+              "b47"
+            ],
+            "OPERAND2": [
+              2,
+              "b55"
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b57": {
+          "opcode": "control_repeat_until",
+          "next": "b59",
+          "parent": "b24",
+          "inputs": {
+            "CONDITION": [
+              2,
+              "b56"
+            ],
+            "SUBSTACK": [
+              2,
+              "b34"
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b58": {
+          "opcode": "lmsTempVars2_getThreadVariable",
+          "next": null,
+          "parent": "b59",
+          "inputs": {
+            "VAR": [
+              1,
+              [
+                10,
+                "n"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b59": {
+          "opcode": "kubohiroyanamedfunctions_returnValue",
+          "next": null,
+          "parent": "b57",
+          "inputs": {
+            "VALUE": [
+              3,
+              "b58",
+              [
+                10,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b60": {
+          "opcode": "kubohiroyanamedfunctions_defineFunctionWithArguments",
+          "next": "b12",
+          "parent": null,
+          "inputs": {
+            "ARG1": [
+              1,
+              "b61"
+            ],
+            "ARG2": [
+              1,
+              "b62"
+            ],
+            "ARG3": [
+              1,
+              "b63"
+            ],
+            "ARG4": [
+              1,
+              "b64"
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": true,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "blockInfo": {
+              "opcode": "defineFunctionWithArguments",
+              "blockType": "hat",
+              "isDynamic": true,
+              "isEdgeActivated": false,
+              "text": "[ICON] define escape [ARG1] [ARG2] [ARG3] [ARG4]",
+              "arguments": {
+                "ICON": {
+                  "type": "image",
+                  "dataURI": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3QgeD0iNCIgeT0iOCIgd2lkdGg9IjQwIiBoZWlnaHQ9IjMyIiByeD0iNiIgZmlsbD0iIzhBNTVENyIvPjx0ZXh0IHg9IjI0IiB5PSIzMSIgZm9udC1mYW1pbHk9Im1vbm9zcGFjZSIgZm9udC1zaXplPSIxNiIgZm9udC13ZWlnaHQ9ImJvbGQiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGZpbGw9IiNmZmYiPmYoeCk8L3RleHQ+PC9zdmc+"
+                },
+                "ARG1": {
+                  "type": "string"
+                },
+                "ARG2": {
+                  "type": "string"
+                },
+                "ARG3": {
+                  "type": "string"
+                },
+                "ARG4": {
+                  "type": "string"
+                }
+              },
+              "namedDefinition": {
+                "name": "escape",
+                "scope": "sprite",
+                "description": "How many steps a point of the Mandelbrot set takes to leave",
+                "schema": "{\"type\": \"object\", \"properties\": {\"i\": {\"type\": \"number\"}, \"width\": {\"type\": \"number\"}, \"height\": {\"type\": \"number\"}, \"limit\": {\"type\": \"number\"}}, \"required\": [\"i\", \"width\", \"height\", \"limit\"]}",
+                "returns": "{\"type\": \"number\"}",
+                "exportAs": "none",
+                "runMode": "instant"
+              }
+            }
+          },
+          "x": 60,
+          "y": 300
+        },
+        "b61": {
+          "opcode": "kubohiroyanamedfunctions_namedArgument",
+          "next": null,
+          "parent": "b60",
+          "inputs": {},
+          "fields": {},
+          "shadow": true,
+          "topLevel": false,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "blockInfo": {
+              "opcode": "namedArgument",
+              "blockType": "reporter",
+              "isDynamic": true,
+              "disableMonitor": true,
+              "text": "i",
+              "arguments": {},
+              "argumentName": "i"
+            }
+          }
+        },
+        "b62": {
+          "opcode": "kubohiroyanamedfunctions_namedArgument",
+          "next": null,
+          "parent": "b60",
+          "inputs": {},
+          "fields": {},
+          "shadow": true,
+          "topLevel": false,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "blockInfo": {
+              "opcode": "namedArgument",
+              "blockType": "reporter",
+              "isDynamic": true,
+              "disableMonitor": true,
+              "text": "width",
+              "arguments": {},
+              "argumentName": "width"
+            }
+          }
+        },
+        "b63": {
+          "opcode": "kubohiroyanamedfunctions_namedArgument",
+          "next": null,
+          "parent": "b60",
+          "inputs": {},
+          "fields": {},
+          "shadow": true,
+          "topLevel": false,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "blockInfo": {
+              "opcode": "namedArgument",
+              "blockType": "reporter",
+              "isDynamic": true,
+              "disableMonitor": true,
+              "text": "height",
+              "arguments": {},
+              "argumentName": "height"
+            }
+          }
+        },
+        "b64": {
+          "opcode": "kubohiroyanamedfunctions_namedArgument",
+          "next": null,
+          "parent": "b60",
+          "inputs": {},
+          "fields": {},
+          "shadow": true,
+          "topLevel": false,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "blockInfo": {
+              "opcode": "namedArgument",
+              "blockType": "reporter",
+              "isDynamic": true,
+              "disableMonitor": true,
+              "text": "limit",
+              "arguments": {},
+              "argumentName": "limit"
+            }
+          }
+        },
+        "b65": {
+          "opcode": "pen_setPenColorToColor",
+          "next": "b88",
+          "parent": "b91",
+          "inputs": {
+            "COLOR": [
+              3,
+              "b78",
+              [
+                9,
+                "#000000"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b66": {
+          "opcode": "kubohiroyanamedfunctions_currentItem",
+          "next": null,
+          "parent": "b67",
+          "inputs": {},
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b67": {
+          "opcode": "operator_multiply",
+          "next": null,
+          "parent": "b68",
+          "inputs": {
+            "NUM1": [
+              3,
+              "b66",
+              [
+                4,
+                ""
+              ]
+            ],
+            "NUM2": [
+              1,
+              [
+                4,
+                "9"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b68": {
+          "opcode": "operator_mod",
+          "next": null,
+          "parent": "b69",
+          "inputs": {
+            "NUM1": [
+              3,
+              "b67",
+              [
+                4,
+                ""
+              ]
+            ],
+            "NUM2": [
+              1,
+              [
+                4,
+                "256"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b69": {
+          "opcode": "operator_multiply",
+          "next": null,
+          "parent": "b78",
+          "inputs": {
+            "NUM1": [
+              1,
+              [
+                4,
+                "65536"
+              ]
+            ],
+            "NUM2": [
+              3,
+              "b68",
+              [
+                4,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b70": {
+          "opcode": "kubohiroyanamedfunctions_currentItem",
+          "next": null,
+          "parent": "b71",
+          "inputs": {},
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b71": {
+          "opcode": "operator_multiply",
+          "next": null,
+          "parent": "b72",
+          "inputs": {
+            "NUM1": [
+              3,
+              "b70",
+              [
+                4,
+                ""
+              ]
+            ],
+            "NUM2": [
+              1,
+              [
+                4,
+                "5"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b72": {
+          "opcode": "operator_mod",
+          "next": null,
+          "parent": "b73",
+          "inputs": {
+            "NUM1": [
+              3,
+              "b71",
+              [
+                4,
+                ""
+              ]
+            ],
+            "NUM2": [
+              1,
+              [
+                4,
+                "256"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b73": {
+          "opcode": "operator_multiply",
+          "next": null,
+          "parent": "b77",
+          "inputs": {
+            "NUM1": [
+              1,
+              [
+                4,
+                "256"
+              ]
+            ],
+            "NUM2": [
+              3,
+              "b72",
+              [
+                4,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b74": {
+          "opcode": "kubohiroyanamedfunctions_currentItem",
+          "next": null,
+          "parent": "b75",
+          "inputs": {},
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b75": {
+          "opcode": "operator_multiply",
+          "next": null,
+          "parent": "b76",
+          "inputs": {
+            "NUM1": [
+              3,
+              "b74",
+              [
+                4,
+                ""
+              ]
+            ],
+            "NUM2": [
+              1,
+              [
+                4,
+                "20"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b76": {
+          "opcode": "operator_mod",
+          "next": null,
+          "parent": "b77",
+          "inputs": {
+            "NUM1": [
+              3,
+              "b75",
+              [
+                4,
+                ""
+              ]
+            ],
+            "NUM2": [
+              1,
+              [
+                4,
+                "256"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b77": {
+          "opcode": "operator_add",
+          "next": null,
+          "parent": "b78",
+          "inputs": {
+            "NUM1": [
+              3,
+              "b73",
+              [
+                4,
+                ""
+              ]
+            ],
+            "NUM2": [
+              3,
+              "b76",
+              [
+                4,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b78": {
+          "opcode": "operator_add",
+          "next": null,
+          "parent": "b65",
+          "inputs": {
+            "NUM1": [
+              3,
+              "b69",
+              [
+                4,
+                ""
+              ]
+            ],
+            "NUM2": [
+              3,
+              "b77",
+              [
+                4,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b79": {
+          "opcode": "kubohiroyanamedfunctions_currentItemNumber",
+          "next": null,
+          "parent": "b80",
+          "inputs": {},
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b80": {
+          "opcode": "operator_mod",
+          "next": null,
+          "parent": "b81",
+          "inputs": {
+            "NUM1": [
+              3,
+              "b79",
+              [
+                4,
+                ""
+              ]
+            ],
+            "NUM2": [
+              1,
+              [
+                4,
+                "160"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b81": {
+          "opcode": "operator_multiply",
+          "next": null,
+          "parent": "b82",
+          "inputs": {
+            "NUM1": [
+              1,
+              [
+                4,
+                "3"
+              ]
+            ],
+            "NUM2": [
+              3,
+              "b80",
+              [
+                4,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b82": {
+          "opcode": "operator_subtract",
+          "next": null,
+          "parent": "b88",
+          "inputs": {
+            "NUM1": [
+              3,
+              "b81",
+              [
+                4,
+                ""
+              ]
+            ],
+            "NUM2": [
+              1,
+              [
+                4,
+                "238"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b83": {
+          "opcode": "kubohiroyanamedfunctions_currentItemNumber",
+          "next": null,
+          "parent": "b84",
+          "inputs": {},
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b84": {
+          "opcode": "operator_divide",
+          "next": null,
+          "parent": "b85",
+          "inputs": {
+            "NUM1": [
+              3,
+              "b83",
+              [
+                4,
+                ""
+              ]
+            ],
+            "NUM2": [
+              1,
+              [
+                4,
+                "160"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b85": {
+          "opcode": "operator_mathop",
+          "next": null,
+          "parent": "b86",
+          "inputs": {
+            "NUM": [
+              3,
+              "b84",
+              [
+                4,
+                ""
+              ]
+            ]
+          },
+          "fields": {
+            "OPERATOR": [
+              "floor",
+              null
+            ]
+          },
+          "shadow": false,
+          "topLevel": false
+        },
+        "b86": {
+          "opcode": "operator_multiply",
+          "next": null,
+          "parent": "b87",
+          "inputs": {
+            "NUM1": [
+              1,
+              [
+                4,
+                "3"
+              ]
+            ],
+            "NUM2": [
+              3,
+              "b85",
+              [
+                4,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b87": {
+          "opcode": "operator_subtract",
+          "next": null,
+          "parent": "b88",
+          "inputs": {
+            "NUM1": [
+              1,
+              [
+                4,
+                "178"
+              ]
+            ],
+            "NUM2": [
+              3,
+              "b86",
+              [
+                4,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b88": {
+          "opcode": "motion_gotoxy",
+          "next": "b92",
+          "parent": "b65",
+          "inputs": {
+            "X": [
+              3,
+              "b82",
+              [
+                4,
+                ""
+              ]
+            ],
+            "Y": [
+              3,
+              "b87",
+              [
+                4,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b89": {
+          "opcode": "kubohiroyanamedfunctions_currentItem",
+          "next": null,
+          "parent": "b90",
+          "inputs": {},
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b90": {
+          "opcode": "operator_lt",
+          "next": null,
+          "parent": "b91",
+          "inputs": {
+            "OPERAND1": [
+              3,
+              "b89",
+              [
+                10,
+                ""
+              ]
+            ],
+            "OPERAND2": [
+              1,
+              [
+                10,
+                "200"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b91": {
+          "opcode": "control_if",
+          "next": null,
+          "parent": "b95",
+          "inputs": {
+            "CONDITION": [
+              2,
+              "b90"
+            ],
+            "SUBSTACK": [
+              2,
+              "b65"
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b92": {
+          "opcode": "pen_penDown",
+          "next": "b93",
+          "parent": "b88",
+          "inputs": {},
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b93": {
+          "opcode": "pen_penUp",
+          "next": null,
+          "parent": "b92",
+          "inputs": {},
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b94": {
+          "opcode": "argument_reporter_string_number",
+          "next": null,
+          "parent": "b95",
+          "inputs": {},
+          "fields": {
+            "VALUE": [
+              "values",
+              null
+            ]
+          },
+          "shadow": false,
+          "topLevel": false
+        },
+        "b95": {
+          "opcode": "kubohiroyanamedfunctions_forEachItem",
+          "next": null,
+          "parent": "b99",
+          "inputs": {
+            "LIST": [
+              3,
+              "b94",
+              [
+                10,
+                ""
+              ]
+            ],
+            "SUBSTACK": [
+              2,
+              "b91"
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b96": {
+          "opcode": "procedures_prototype",
+          "next": null,
+          "parent": "b98",
+          "inputs": {
+            "values": [
+              1,
+              "b97"
+            ]
+          },
+          "fields": {},
+          "shadow": true,
+          "topLevel": false,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "proccode": "plot %s",
+            "argumentids": "[\"values\"]",
+            "argumentnames": "[\"values\"]",
+            "argumentdefaults": "[\"\"]",
+            "warp": "true"
+          }
+        },
+        "b97": {
+          "opcode": "argument_reporter_string_number",
+          "next": null,
+          "parent": "b96",
+          "inputs": {},
+          "fields": {
+            "VALUE": [
+              "values",
+              null
+            ]
+          },
+          "shadow": true,
+          "topLevel": false
+        },
+        "b98": {
+          "opcode": "procedures_definition",
+          "next": "b99",
+          "parent": null,
+          "inputs": {
+            "custom_block": [
+              1,
+              "b96"
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": true,
+          "x": 60,
+          "y": 1640
+        },
+        "b99": {
+          "opcode": "pen_setPenSizeTo",
+          "next": "b95",
+          "parent": "b98",
+          "inputs": {
+            "SIZE": [
+              1,
+              [
+                4,
+                "4"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b100": {
+          "opcode": "procedures_call",
+          "next": null,
+          "parent": "b103",
+          "inputs": {
+            "values": [
+              3,
+              "b101",
+              [
+                10,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "proccode": "plot %s",
+            "argumentids": "[\"values\"]",
+            "warp": "true"
+          }
+        },
+        "b101": {
+          "opcode": "kubohiroyanamedfunctions_namedArgument",
+          "next": null,
+          "parent": "b100",
+          "inputs": {},
+          "fields": {},
+          "shadow": false,
+          "topLevel": false,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "blockInfo": {
+              "opcode": "namedArgument",
+              "blockType": "reporter",
+              "isDynamic": true,
+              "disableMonitor": true,
+              "text": "result",
+              "arguments": {},
+              "argumentName": "result"
+            }
+          }
+        },
+        "b102": {
+          "opcode": "kubohiroyanamedfunctions_namedArgument",
+          "next": null,
+          "parent": "b103",
+          "inputs": {},
+          "fields": {},
+          "shadow": false,
+          "topLevel": false,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "blockInfo": {
+              "opcode": "namedArgument",
+              "blockType": "reporter",
+              "isDynamic": true,
+              "disableMonitor": true,
+              "text": "error",
+              "arguments": {},
+              "argumentName": "error"
+            }
+          }
+        },
+        "b103": {
+          "opcode": "looks_say",
+          "next": "b100",
+          "parent": "b108",
+          "inputs": {
+            "MESSAGE": [
+              3,
+              "b102",
+              [
+                10,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b104": {
+          "opcode": "data_setvariableto",
+          "next": "b108",
+          "parent": "b112",
+          "inputs": {
+            "VALUE": [
+              3,
+              "b105",
+              [
+                10,
+                ""
+              ]
+            ]
+          },
+          "fields": {
+            "VARIABLE": [
+              "engine",
+              "engine"
+            ]
+          },
+          "shadow": false,
+          "topLevel": false
+        },
+        "b105": {
+          "opcode": "kubohiroyacompute_taskInfo",
+          "next": null,
+          "parent": "b104",
+          "inputs": {
+            "INFO": [
+              1,
+              "b106"
+            ],
+            "TASK": [
+              3,
+              "b107",
+              [
+                10,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b106": {
+          "opcode": "kubohiroyacompute_menu_taskInfo",
+          "next": null,
+          "parent": "b105",
+          "inputs": {},
+          "fields": {
+            "taskInfo": [
+              "engine",
+              null
+            ]
+          },
+          "shadow": true,
+          "topLevel": false
+        },
+        "b107": {
+          "opcode": "kubohiroyanamedfunctions_namedArgument",
+          "next": null,
+          "parent": "b105",
+          "inputs": {},
+          "fields": {},
+          "shadow": false,
+          "topLevel": false,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "blockInfo": {
+              "opcode": "namedArgument",
+              "blockType": "reporter",
+              "isDynamic": true,
+              "disableMonitor": true,
+              "text": "task",
+              "arguments": {},
+              "argumentName": "task"
+            }
+          }
+        },
+        "b108": {
+          "opcode": "data_setvariableto",
+          "next": "b103",
+          "parent": "b104",
+          "inputs": {
+            "VALUE": [
+              3,
+              "b109",
+              [
+                10,
+                ""
+              ]
+            ]
+          },
+          "fields": {
+            "VARIABLE": [
+              "time (ms)",
+              "time"
+            ]
+          },
+          "shadow": false,
+          "topLevel": false
+        },
+        "b109": {
+          "opcode": "kubohiroyacompute_taskInfo",
+          "next": null,
+          "parent": "b108",
+          "inputs": {
+            "INFO": [
+              1,
+              "b110"
+            ],
+            "TASK": [
+              3,
+              "b111",
+              [
+                10,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b110": {
+          "opcode": "kubohiroyacompute_menu_taskInfo",
+          "next": null,
+          "parent": "b109",
+          "inputs": {},
+          "fields": {
+            "taskInfo": [
+              "time",
+              null
+            ]
+          },
+          "shadow": true,
+          "topLevel": false
+        },
+        "b111": {
+          "opcode": "kubohiroyanamedfunctions_namedArgument",
+          "next": null,
+          "parent": "b109",
+          "inputs": {},
+          "fields": {},
+          "shadow": false,
+          "topLevel": false,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "blockInfo": {
+              "opcode": "namedArgument",
+              "blockType": "reporter",
+              "isDynamic": true,
+              "disableMonitor": true,
+              "text": "task",
+              "arguments": {},
+              "argumentName": "task"
+            }
+          }
+        },
+        "b112": {
+          "opcode": "kubohiroyanamedfunctions_defineFunctionWithArguments",
+          "next": "b104",
+          "parent": null,
+          "inputs": {
+            "ARG1": [
+              1,
+              "b113"
+            ],
+            "ARG2": [
+              1,
+              "b114"
+            ],
+            "ARG3": [
+              1,
+              "b115"
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": true,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "blockInfo": {
+              "opcode": "defineFunctionWithArguments",
+              "blockType": "hat",
+              "isDynamic": true,
+              "isEdgeActivated": false,
+              "text": "[ICON] define draw [ARG1] [ARG2] [ARG3]",
+              "arguments": {
+                "ICON": {
+                  "type": "image",
+                  "dataURI": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3QgeD0iNCIgeT0iOCIgd2lkdGg9IjQwIiBoZWlnaHQ9IjMyIiByeD0iNiIgZmlsbD0iIzhBNTVENyIvPjx0ZXh0IHg9IjI0IiB5PSIzMSIgZm9udC1mYW1pbHk9Im1vbm9zcGFjZSIgZm9udC1zaXplPSIxNiIgZm9udC13ZWlnaHQ9ImJvbGQiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGZpbGw9IiNmZmYiPmYoeCk8L3RleHQ+PC9zdmc+"
+                },
+                "ARG1": {
+                  "type": "string"
+                },
+                "ARG2": {
+                  "type": "string"
+                },
+                "ARG3": {
+                  "type": "string"
+                }
+              },
+              "namedDefinition": {
+                "name": "draw",
+                "scope": "sprite",
+                "description": "Draws the results",
+                "schema": "{\"type\": \"object\", \"properties\": {\"result\": {\"type\": \"array\"}, \"error\": {\"type\": \"string\"}, \"task\": {\"type\": \"number\"}}, \"required\": [\"result\", \"error\", \"task\"]}",
+                "returns": "",
+                "exportAs": "none",
+                "runMode": "instant"
+              }
+            }
+          },
+          "x": 60,
+          "y": 1200
+        },
+        "b113": {
+          "opcode": "kubohiroyanamedfunctions_namedArgument",
+          "next": null,
+          "parent": "b112",
+          "inputs": {},
+          "fields": {},
+          "shadow": true,
+          "topLevel": false,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "blockInfo": {
+              "opcode": "namedArgument",
+              "blockType": "reporter",
+              "isDynamic": true,
+              "disableMonitor": true,
+              "text": "result",
+              "arguments": {},
+              "argumentName": "result"
+            }
+          }
+        },
+        "b114": {
+          "opcode": "kubohiroyanamedfunctions_namedArgument",
+          "next": null,
+          "parent": "b112",
+          "inputs": {},
+          "fields": {},
+          "shadow": true,
+          "topLevel": false,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "blockInfo": {
+              "opcode": "namedArgument",
+              "blockType": "reporter",
+              "isDynamic": true,
+              "disableMonitor": true,
+              "text": "error",
+              "arguments": {},
+              "argumentName": "error"
+            }
+          }
+        },
+        "b115": {
+          "opcode": "kubohiroyanamedfunctions_namedArgument",
+          "next": null,
+          "parent": "b112",
+          "inputs": {},
+          "fields": {},
+          "shadow": true,
+          "topLevel": false,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "blockInfo": {
+              "opcode": "namedArgument",
+              "blockType": "reporter",
+              "isDynamic": true,
+              "disableMonitor": true,
+              "text": "task",
+              "arguments": {},
+              "argumentName": "task"
+            }
+          }
+        }
+      },
+      "comments": {
+        "note": {
+          "blockId": null,
+          "x": 1260,
+          "y": 60,
+          "width": 420,
+          "height": 150,
+          "minimized": false,
+          "text": "escape runs once for each of the 19200 points, in Workers. draw then receives all the results at once.\n\nescape を 19200 個の点について Worker で計算し、終わると draw が結果をまとめて受け取ります。"
+        }
+      },
+      "costumes": [
+        {
+          "assetId": "",
+          "name": "empty",
+          "bitmapResolution": 1,
+          "md5ext": "empty.svg",
+          "dataFormat": "svg",
+          "rotationCenterX": 0,
+          "rotationCenterY": 0
+        }
+      ],
+      "layerOrder": 1,
+      "visible": true,
+      "x": 0,
+      "y": 0,
+      "size": 100,
+      "direction": 90,
+      "draggable": false,
+      "rotationStyle": "all around"
+    }
+  ],
+  "monitors": [
+    {
+      "id": "engine",
+      "mode": "default",
+      "opcode": "data_variable",
+      "params": {
+        "VARIABLE": "engine"
+      },
+      "spriteName": null,
+      "value": "",
+      "width": 0,
+      "height": 0,
+      "x": 5,
+      "y": 5,
+      "visible": true,
+      "sliderMin": 0,
+      "sliderMax": 100,
+      "isDiscrete": true
+    },
+    {
+      "id": "time",
+      "mode": "default",
+      "opcode": "data_variable",
+      "params": {
+        "VARIABLE": "time (ms)"
+      },
+      "spriteName": null,
+      "value": "",
+      "width": 0,
+      "height": 0,
+      "x": 5,
+      "y": 32,
+      "visible": true,
+      "sliderMin": 0,
+      "sliderMax": 100,
+      "isDiscrete": true
+    }
+  ],
+  "extensions": [],
+  "meta": {
+    "semver": "3.0.0",
+    "vm": "0.2.0",
+    "agent": "TurboWarp Plus minimal samples"
+  }
+}
