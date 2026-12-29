@@ -3,6 +3,30 @@
   "id": "kubohiroyacompute",
   "blocks": [
     {
+      "opcode": "bitwise",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "A",
+          "type": "NUMBER"
+        },
+        {
+          "id": "B",
+          "type": "NUMBER"
+        },
+        {
+          "id": "OPERATION",
+          "type": "STRING",
+          "menu": "bitOperations"
+        },
+        {
+          "id": "TYPE",
+          "type": "STRING",
+          "menu": "integerTypes"
+        }
+      ]
+    },
+    {
       "opcode": "canConvert",
       "blockType": "BOOLEAN",
       "arguments": [
@@ -19,6 +43,21 @@
         {
           "id": "TASK",
           "type": "STRING"
+        }
+      ]
+    },
+    {
+      "opcode": "convertNumber",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "TYPE",
+          "type": "STRING",
+          "menu": "numberTypes"
+        },
+        {
+          "id": "VALUE",
+          "type": "NUMBER"
         }
       ]
     },
@@ -150,8 +189,20 @@
   ],
   "menus": [
     {
+      "id": "bitOperations",
+      "acceptReporters": false
+    },
+    {
       "id": "engines",
       "acceptReporters": true
+    },
+    {
+      "id": "integerTypes",
+      "acceptReporters": false
+    },
+    {
+      "id": "numberTypes",
+      "acceptReporters": false
     },
     {
       "id": "taskInfo",

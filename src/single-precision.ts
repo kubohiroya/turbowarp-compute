@@ -1,5 +1,6 @@
 import {ComputeError} from './errors.js';
 import type {Program} from './ir.js';
+import type {Binding} from './kernel.js';
 import type {TaskInput} from './input.js';
 
 /** Up to here a 32-bit number holds every whole number. */
@@ -9,20 +10,28 @@ const fits = (value: number): boolean =>
   Number.isInteger(value) ? Math.abs(value) <= LARGEST_WHOLE : Number.isFinite(Math.fround(value));
 
 /** Refuses, before a task starts, numbers that would become others on a GPU. */
-export function checkSinglePrecision(program: Program, input: TaskInput, passed: readonly number[]): void {
+export function checkSinglePrecision(
+  program: Program, input: TaskInput, args: readonly number[], outer: readonly number[], bindings: readonly Binding[]
+): void {
+  if (program.double) {
+    throw new ComputeError('NOT_CONVERTIBLE', 'The function asks for numbers of 64 bits (f64 or the format double), which WebGPU does not have.');
+  }
+  // Numbers with a type are brought into it before, or were checked to fit.
+  const plain = (binding: (given: Binding) => boolean) => program.params[bindings.findIndex(binding)]?.type === 'num';
   const check = (value: number, what: string, item?: number) => {
     if (fits(value)) return;
     throw new ComputeError('INVALID_INPUT',
       `${what} is ${value}. WebGPU works with 32-bit numbers, which hold whole numbers only up to ${LARGEST_WHOLE}.`,
       item === undefined ? {} : {item});
   };
-  for (const value of passed) check(value, 'An argument or variable');
-  if ('items' in input) input.items.forEach((value, index) => check(value, `Item ${index} (from 0)`, index));
+  args.forEach((value, at) => { if (plain((given) => typeof given === 'object' && given.arg === at)) check(value, 'An argument'); });
+  for (const value of outer) check(value, 'A variable');
+  if ('items' in input && plain((given) => given === 'item')) input.items.forEach((value, index) => check(value, `Item ${index} (from 0)`, index));
   for (const {body} of [...program.functions, program]) {
-    // Constants are the only nodes with a number under `value`.
-    JSON.stringify(body, (key, value: unknown) => {
-      if (key === 'value' && typeof value === 'number') check(value, 'A number in the function');
-      return value;
+    JSON.stringify(body, (_, node: unknown) => {
+      const {op, value, type} = (node ?? {}) as {op?: unknown; value?: unknown; type?: unknown};
+      if (op === 'const' && type === undefined) check(value as number, 'A number in the function');
+      return node;
     });
   }
 }

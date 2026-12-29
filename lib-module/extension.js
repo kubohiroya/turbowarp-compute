@@ -4,9 +4,10 @@ import { ComputeError } from './errors.js';
 import { CALL_BLOCKS_PORT, FUNCTION_CALLS_PORT } from './function-port.js';
 import { bindArguments, readCount, readItems } from './input.js';
 import { isJapanese, japaneseLabels, japaneseMenuTexts } from './japanese-labels.js';
-import { lowerFunction } from './lower.js';
+import { BIT_OPERATIONS, lowerFunction, NUMBER_TYPES } from './lower.js';
 import { TaskManager } from './manager.js';
 import { makeWorker } from './make-worker.js';
+import { bitOperation, fit } from './scratch-math.js';
 import { checkSinglePrecision } from './single-precision.js';
 const KEPT_TASKS = 100;
 const blockDefinitions = definitions.blocks;
@@ -94,6 +95,19 @@ export class ComputeExtension {
             return false;
         }
     }
+    convertNumber({ VALUE, TYPE }) {
+        return this.into(VALUE, TYPE);
+    }
+    bitwise({ A, OPERATION, B, TYPE }) {
+        const type = this.scratch.Cast.toString(TYPE) === 'u32' ? 'u32' : 'i32';
+        const name = BIT_OPERATIONS[this.scratch.Cast.toString(OPERATION)] ?? 'and';
+        return bitOperation(name, type, this.into(A, type), this.into(B, type));
+    }
+    /** The same as a converted function does. */
+    into(value, type) {
+        const name = this.scratch.Cast.toString(type);
+        return fit[NUMBER_TYPES[name] ?? 'num'](this.scratch.Cast.toNumber(value));
+    }
     lastError() {
         return this.error;
     }
@@ -142,7 +156,7 @@ export class ComputeExtension {
             const outer = variables.map((variable) => this.read(variable));
             const items = input(itemRule);
             if (engine === 'webgpu')
-                checkSinglePrecision(program, items, [...values, ...outer]);
+                checkSinglePrecision(program, items, values, outer, bindings);
             task.handle = this.manager.submit({ kernel: { program, bindings }, input: items, args: values, outer, engine }, {
                 onStarted: () => { task.state = 'running'; },
                 onProgress: (done, total) => { task.progress = Math.floor((done / total) * 100); },

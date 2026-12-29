@@ -1,4 +1,4 @@
-import { typeOf } from './ir.js';
+import { isInteger, typeOf } from './ir.js';
 /**
  * How often one item may go round its loops, all of them together. Work on a GPU cannot be stopped, and one
  * that does not answer holds up the whole screen.
@@ -18,7 +18,8 @@ fn whole(x: f32) -> f32 { if (floor(ok(x)) != x) { stop(1u); } return x; }
 fn tired() -> bool { rounds += 1u; if (rounds > ${MAX_ROUNDS}u) { stop(2u); } return failed != 0u; }
 // A constant that went through a function is no constant any more, so sums of them are not worked out early.
 fn k(x: f32) -> f32 { return x; }
-fn num(x: bool) -> f32 { return select(0f, 1f, x); }
+fn ki(x: i32) -> i32 { return x; }
+fn ku(x: u32) -> u32 { return x; }
 fn lt(a: f32, b: f32) -> bool { return ok(a) < ok(b); }
 fn gt(a: f32, b: f32) -> bool { return ok(a) > ok(b); }
 fn equals(a: f32, b: f32) -> bool { return ok(a) == ok(b); }
@@ -39,6 +40,18 @@ fn modulo(a: f32, b: f32) -> f32 {
     if (rest <= b) { rest -= b; }
   }
   return rest;
+}
+fn moduloi(a: i32, b: i32) -> i32 {
+  if (b == 0) { stop(1u); return 0; }
+  let rest = a % b;
+  return select(rest, rest + b, rest != 0 && (rest ^ b) < 0);
+}
+fn modulou(a: u32, b: u32) -> u32 { if (b == 0u) { stop(1u); return 0u; } return a % b; }
+// Cuts off the fraction and wraps around. A number this large is a multiple of 256, so nothing is rounded.
+fn integer(x: f32) -> i32 {
+  let cut = trunc(ok(x));
+  if (abs(cut) < 2147483648f) { return i32(cut); }
+  return bitcast<i32>(u32(cut - floor(cut * 2.3283064365386963e-10f) * 4294967296f));
 }
 fn halves(x: f32) -> f32 { let low = floor(ok(x)); return select(low, low + 1f, x - low >= 0.5f); }
 fn root(x: f32) -> f32 { if (ok(x) < 0f) { stop(1u); return 0f; } return sqrt(x); }
@@ -70,20 +83,26 @@ const MATH = {
     'e ^': (x) => `ok(exp(ok(${x})))`,
     '10 ^': (x) => `ok(pow(10f, ok(${x})))`
 };
+const COMPARISON = { lt: '<', gt: '>', equals: '==' };
+const BITS = { and: '&', or: '|', xor: '^' };
 const ARITHMETIC = { add: '+', subtract: '-', multiply: '*' };
-const wgslType = (type) => (type === 'bool' ? 'bool' : 'f32');
+const wgslType = (type) => (type === 'num' ? 'f32' : type);
+const zero = (type) => `${wgslType(type)}()`;
 /** Turns a program into a compute shader that works out one item in each invocation. */
 export function compileWgsl({ program, bindings }) {
     const argCount = bindings.filter((binding) => typeof binding === 'object').length;
     const passed = bindings.map((binding, index) => {
-        const value = binding === 'index' ? 'f32(span.start + id.x)' : binding === 'item' ? 'items[id.x]' : `args[${binding.arg}]`;
-        return program.params[index].type === 'bool' ? `(${value} != 0f)` : value;
+        const type = program.params[index].type;
+        if (binding === 'index')
+            return `${wgslType(type)}(span.start + id.x)`;
+        const bits = binding === 'item' ? 'items[id.x]' : `args[${binding.arg}]`;
+        return type === 'bool' ? `(${bits} != 0u)` : `bitcast<${wgslType(type)}>(${bits})`;
     });
     return `struct Span { start: u32, count: u32 }
 @group(0) @binding(0) var<uniform> span: Span;
-@group(0) @binding(1) var<storage, read> args: array<f32>;
-@group(0) @binding(2) var<storage, read> items: array<f32>;
-@group(0) @binding(3) var<storage, read_write> results: array<f32>;
+@group(0) @binding(1) var<storage, read> args: array<u32>;
+@group(0) @binding(2) var<storage, read> items: array<u32>;
+@group(0) @binding(3) var<storage, read_write> results: array<u32>;
 @group(0) @binding(4) var<storage, read_write> faults: array<atomic<u32>, 2>;
 ${HELPERS}
 ${program.functions.map((body, index) => functionText(`f${index}`, body, argCount)).join('\n')}
@@ -91,22 +110,26 @@ ${functionText('kernel', program, argCount)}
 @compute @workgroup_size(${WORKGROUP_SIZE})
 fn main(@builtin(global_invocation_id) id: vec3<u32>) {
   if (id.x >= span.count) { return; }
-  results[id.x] = ${program.result === 'bool' ? 'num' : 'ok'}(kernel(${passed.join(', ')}));
+  let result = kernel(${passed.join(', ')});
+  results[id.x] = ${program.result === 'bool' ? 'u32(result)' : 'bitcast<u32>(result)'};
   if (failed != 0u) { atomicMin(&faults[failed - 1u], id.x); }
 }
 `;
 }
 function functionText(name, { params, locals, result, body }, argCount) {
     let counters = 0;
+    const finite = (node) => (['num', 'f32'].includes(typeOf(node)) ? `ok(${expression(node)})` : expression(node));
     function expression(node) {
         switch (node.op) {
-            case 'const': return `k(${literal(node.value)})`;
+            case 'const': return isInteger(typeOf(node)) ? `${node.type === 'i32' ? 'ki(i32' : 'ku(u32'}(${node.value}))` : `k(${literal(node.value)})`;
             case 'true':
             case 'false': return node.op;
             case 'param': return `p${node.index}`;
             case 'local': return `v${node.index}`;
-            case 'outer': return `args[${argCount + node.index}]`;
-            case 'number': return `num(${expression(node.value)})`;
+            case 'outer': return `bitcast<f32>(args[${argCount + node.index}])`;
+            case 'number': return `${wgslType(typeOf(node))}(${expression(node.value)})`;
+            case 'convert': return convert(node.value, node.type);
+            case 'bits': return bits(node);
             case 'checked': return `${node.whole ? 'whole' : 'ok'}(${expression(node.value)})`;
             case 'call': return `f${node.index}(${node.args.map(expression).join(', ')})`;
             case 'not': return `!(${expression(node.value)})`;
@@ -118,12 +141,33 @@ function functionText(name, { params, locals, result, body }, argCount) {
             case 'multiply':
                 return `(${expression(node.left)} ${ARITHMETIC[node.op]} ${expression(node.right)})`;
             case 'divide': return `divide(${expression(node.left)}, ${expression(node.right)})`;
-            case 'mod': return `modulo(${expression(node.left)}, ${expression(node.right)})`;
-            case 'math': return MATH[node.name](expression(node.value));
+            case 'mod': return `modulo${typeOf(node) === 'i32' ? 'i' : typeOf(node) === 'u32' ? 'u' : ''}(${expression(node.left)}, ${expression(node.right)})`;
+            case 'math': return isInteger(typeOf(node)) ? `abs(${expression(node.value)})` : MATH[node.name](expression(node.value));
             case 'lt':
             case 'gt':
-            case 'equals': return `${node.op}(${expression(node.left)}, ${expression(node.right)})`;
+            case 'equals':
+                if (isInteger(typeOf(node.left)))
+                    return `(${expression(node.left)} ${COMPARISON[node.op]} ${expression(node.right)})`;
+                return `${node.op}(${expression(node.left)}, ${expression(node.right)})`;
         }
+    }
+    function convert(value, type) {
+        const from = typeOf(value);
+        const text = expression(value);
+        if (wgslType(from) === wgslType(type))
+            return text;
+        if (type === 'num' || type === 'f32')
+            return `f32(${text})`;
+        if (isInteger(from))
+            return `bitcast<${type}>(${text})`;
+        return type === 'i32' ? `integer(${text})` : `bitcast<u32>(integer(${text}))`;
+    }
+    function bits({ name, type, left, right }) {
+        if (name === 'left' || name === 'right') {
+            const by = type === 'i32' ? `bitcast<u32>(${expression(right)})` : expression(right);
+            return `(${expression(left)} ${name === 'left' ? '<<' : '>>'} (${by} & 31u))`;
+        }
+        return `(${expression(left)} ${BITS[name]} ${expression(right)})`;
     }
     const stack = (statements) => statements.map(statement).join('\n');
     function statement(node) {
@@ -136,16 +180,13 @@ function functionText(name, { params, locals, result, body }, argCount) {
                 return `var ${left} = ok(${expression(node.times)});
 loop {\nif (${left} < 0.5f) { break; }\nif (tired()) { break; }\n${left} -= 1f;\n${stack(node.body)}\n}`;
             }
-            case 'return': {
-                const value = expression(node.value);
-                return `return ${typeOf(node.value) === 'bool' ? value : `ok(${value})`};`;
-            }
+            case 'return': return `return ${finite(node.value)};`;
         }
     }
     return `fn ${name}(${params.map(({ type }, index) => `p${index}: ${wgslType(type)}`).join(', ')}) -> ${wgslType(result)} {
 ${locals.map((type, index) => `var v${index}: ${wgslType(type)};`).join('\n')}
 ${stack(body)}
-return ${result === 'bool' ? 'false' : '0f'};
+return ${zero(result)};
 }`;
 }
 const literal = (value) => `${Math.fround(value)}f`;

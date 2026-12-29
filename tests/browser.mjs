@@ -13,6 +13,13 @@ const contents = `
     program: {version: 2, functions: [], outer: 0, params: [{name: 'a', type: 'num'}, {name: 'b', type: 'num'}], locals: [], result: typeOf(value), body: [{op: 'return', value}]},
     bindings: ['item', {arg: 0}]
   });
+  import {typedPrograms} from './tests/typed-programs.ts';
+  export const integerKernels = typedPrograms(150, ['i32', 'u32']).map((program) => ({program, bindings: ['item', {arg: 0}]}));
+  export const integers = {
+    program: {version: 2, functions: [], outer: 0, params: [{name: 'x', type: 'f32'}], locals: [], result: 'i32',
+      body: [{op: 'return', value: {op: 'convert', type: 'i32', value: {op: 'param', index: 0, type: 'f32'}}}]}, bindings: ['item']
+  };
+  export * from './src/engine-js.ts';
   export * from './src/manager.ts';
   export * from './src/make-worker.ts';
   export const kernels = {
@@ -139,6 +146,30 @@ try {
   }
   assert.deepEqual((await compare('nested', [1, 2, 3])).found.values, [106, 112, 118]);
   assert.equal((await compare('nested', [1, 2.5])).found.code, 'NUMERIC');
+
+  // With declared integers nothing is approximate, so every bit has to agree.
+  const typed = await gpu.evaluate(async () => {
+    const {integerKernels, integers} = globalThis.lab;
+    const run = async (kernel, items, args) => {
+      const input = {items: Float64Array.from(items)};
+      const found = await new Promise((resolve) => {
+        globalThis.manager.submit({kernel, input, args, engine: 'webgpu'}, {onSettled: ({values, error}) => resolve(values ? [...values] : [error.code, error.place.item])});
+      });
+      // In one piece, so that the first item that fails is the one reported, as on the GPU.
+      const {values, fault} = globalThis.lab.createJsEngine(kernel)({start: 0, count: items.length, ...input, args, outer: []});
+      const expected = values ? [...values] : ['NUMERIC', fault];
+      return {found, expected};
+    };
+    const wrong = [];
+    for (const [index, kernel] of integerKernels.entries()) {
+      const {found, expected} = await run(kernel, [7, 0, -1, -2147483648, 2147483647, 123456789], [4294967295]);
+      if (JSON.stringify(found) !== JSON.stringify(expected)) wrong.push({index, found, expected});
+    }
+    const fractions = [0.9, -0.9, 3.7, -3.7, 2147483648, 4294967296, 6442450944, -2147483648, -2147483904, -1e10].map(Math.fround);
+    return {wrong, conversion: await run(integers, fractions, [])};
+  });
+  assert.deepEqual(typed.wrong, []);
+  assert.deepEqual(typed.conversion.found, typed.conversion.expected);
 
   const [far, limits] = await gpu.evaluate(async () => {
     const {start} = globalThis;

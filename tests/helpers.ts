@@ -66,6 +66,9 @@ export function source(params: Record<string, string>, name = 'f'): FunctionSour
   };
 }
 
+export const into = (value: Slot, type: string): Node => ({opcode: 'kubohiroyacompute_convertNumber', inputs: {VALUE: value}, fields: {TYPE: type}});
+export const bits = (a: Slot, name: string, b: Slot, type: string): Node =>
+  ({opcode: 'kubohiroyacompute_bitwise', inputs: {A: a, B: b}, fields: {OPERATION: name, TYPE: type}});
 export const CALL_OPCODE = `${ID}_callFunctionWithInputs`;
 export const variable = (name: string): Node => ({opcode: 'data_variable', fields: {VARIABLE: name}});
 /** `call name a (1) b (2)`, with the shape that the block keeps in its mutation. */

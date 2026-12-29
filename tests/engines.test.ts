@@ -1,9 +1,10 @@
 import {describe, expect, it} from 'vitest';
 import {createJsEngine} from '../src/engine-js.js';
 import {createWasmEngine} from '../src/engine-wasm.js';
-import {MATH_FUNCTIONS, typeOf, type Expression, type FunctionBody, type Program, type Statement} from '../src/ir.js';
+import {MATH_FUNCTIONS, typeOf, type Expression, type FunctionBody, type NumberType, type Program, type Statement} from '../src/ir.js';
 import type {Kernel, RangeResult} from '../src/kernel.js';
 import {scratchMod} from '../src/scratch-math.js';
+import {typedPrograms} from './typed-programs.js';
 import {lower, mandelbrot, mandelbrotSource, save} from './helpers.js';
 
 const num = (name: string) => ({name, type: 'num' as const});
@@ -96,6 +97,17 @@ describe('JavaScript and WebAssembly give the same bits', () => {
     expect(usable).toBeGreaterThan(1500);
   });
 
+  it('in random programs with declared types', () => {
+    let usable = 0;
+    for (const program of typedPrograms(1500, ['i32', 'u32', 'f32'])) {
+      for (const [first, ...rest] of [[7, 3, 0.5], [-2147483648, 4294967295, -1e10], [0, 0, 0]] as const) {
+        const values = both({program, bindings: ['item', {arg: 0}, {arg: 1}]}, [first], rest);
+        if ('values' in values) usable++;
+      }
+    }
+    expect(usable).toBeGreaterThan(2000);
+  });
+
   it('in a real function, whatever range it is asked for', () => {
     const kernel: Kernel = {
       program: lower([mandelbrotSource, save(mandelbrot)]).program, bindings: ['item', {arg: 0}, {arg: 1}, {arg: 2}]
@@ -135,6 +147,25 @@ describe('numbers as in Scratch', () => {
     expect(run({op: 'checked', whole: true, value: half}, [4, 3])).toEqual({fault: 1, why: 'number'});
     expect(run({op: 'checked', whole: false, value: half}, [4, 3])).toEqual([2, 1.5]);
     expect(run({op: 'checked', whole: false, value: {op: 'divide', left: item, right: constant(0)}}, [1])).toEqual({fault: 0, why: 'number'});
+  });
+
+  it('wraps integers around and rounds f32', () => {
+    const typed = (type: NumberType, value: Expression, items: number[], arg: number) => values(both(
+      {program: {...returning(value), params: [{name: 'a', type}, {name: 'b', type}], result: typeOf(value)}, bindings: ['item', {arg: 0}]}, items, [arg]));
+    const a = (type: NumberType): Expression => ({op: 'param', index: 0, type}), b = (type: NumberType): Expression => ({op: 'param', index: 1, type});
+    const of = (op: 'add' | 'multiply' | 'mod', type: NumberType): Expression => ({op, type, left: a(type), right: b(type)});
+    expect(typed('i32', of('add', 'i32'), [2147483647], 1)).toEqual([-2147483648]);
+    expect(typed('u32', of('add', 'u32'), [4294967295], 2)).toEqual([1]);
+    expect(typed('i32', of('multiply', 'i32'), [1103515245], 1103515245)).toEqual([Math.imul(1103515245, 1103515245)]);
+    expect(typed('i32', of('mod', 'i32'), [-7, 7, -8], 4)).toEqual([1, 3, 0]);
+    expect(typed('i32', of('mod', 'i32'), [1], 0)).toEqual({fault: 0, why: 'number'});
+    expect(typed('f32', of('add', 'f32'), [Math.fround(0.1)], Math.fround(0.2))).toEqual([Math.fround(Math.fround(0.1) + Math.fround(0.2))]);
+    const into = (type: NumberType): Expression => ({op: 'convert', type, value: a('num')});
+    expect(typed('num', into('i32'), [3.9, -3.9, 2147483648, 4294967298.5], 0)).toEqual([3, -3, -2147483648, 2]);
+    expect(typed('num', into('u32'), [-1, 4294967296.5], 0)).toEqual([4294967295, 0]);
+    const shift = (type: 'i32' | 'u32'): Expression => ({op: 'bits', name: 'right', type, left: a(type), right: b(type)});
+    expect(typed('i32', shift('i32'), [-8], 33)).toEqual([-4]);
+    expect(typed('u32', shift('u32'), [4294967288], 1)).toEqual([2147483644]);
   });
 
   it('passes booleans in and out', () => {

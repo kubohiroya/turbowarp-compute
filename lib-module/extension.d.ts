@@ -39,6 +39,18 @@ export declare class ComputeExtension implements TurboWarpExtension {
     canConvert({ FUNCTION }: {
         FUNCTION: unknown;
     }, util: BlockUtility): boolean;
+    convertNumber({ VALUE, TYPE }: {
+        VALUE: unknown;
+        TYPE: unknown;
+    }): number;
+    bitwise({ A, OPERATION, B, TYPE }: {
+        A: unknown;
+        OPERATION: unknown;
+        B: unknown;
+        TYPE: unknown;
+    }): number;
+    /** The same as a converted function does. */
+    private into;
     lastError(): string;
     private startThenCall;
     private startPromise;

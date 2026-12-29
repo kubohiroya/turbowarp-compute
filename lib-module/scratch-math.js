@@ -30,3 +30,20 @@ export const scratchMath = {
     'e ^': Math.exp,
     '10 ^': (value) => Math.pow(10, value)
 };
+/** Brings a number into a type. The blocks and the JavaScript engine use the same, so they agree. */
+export const fit = {
+    num: (value) => value,
+    f32: Math.fround,
+    i32: (value) => value | 0,
+    u32: (value) => value >>> 0
+};
+/** Works on 32 bits. Only `right` depends on the type before the result is brought into it. */
+export function bitOperation(name, type, left, right) {
+    switch (name) {
+        case 'and': return fit[type](left & right);
+        case 'or': return fit[type](left | right);
+        case 'xor': return fit[type](left ^ right);
+        case 'left': return fit[type](left << right);
+        case 'right': return type === 'i32' ? left >> right : left >>> right;
+    }
+}

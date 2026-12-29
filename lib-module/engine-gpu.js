@@ -88,13 +88,15 @@ async function run({ device, layout, pipeline }, kernel, { start, count, items, 
     try {
         device.pushErrorScope('validation');
         device.pushErrorScope('out-of-memory');
-        const values = !kernel.bindings.includes('item') ? new Float32Array(0)
-            : items ? Float32Array.from(items) : Float32Array.from({ length: count }, (_, index) => start + index);
+        const { program: { params, result }, bindings } = kernel;
+        const itemType = params[bindings.indexOf('item')]?.type;
+        const values = !itemType ? new Uint32Array(0) : toBits(items ?? Array.from({ length: count }, (_, index) => start + index), () => itemType);
+        const argTypes = params.filter((_, index) => typeof bindings[index] === 'object').map(({ type }) => type);
         const results = buffer(STORAGE | COPY_SRC, count * 4);
         const faults = buffer(STORAGE | COPY_SRC, Uint32Array.of(NO_FAULT, NO_FAULT));
         const read = buffer(MAP_READ, FAULTS_SIZE + count * 4);
         const bound = [
-            buffer(UNIFORM, Uint32Array.of(start, count)), buffer(STORAGE, Float32Array.from([...args, ...outer])),
+            buffer(UNIFORM, Uint32Array.of(start, count)), buffer(STORAGE, toBits([...args, ...outer], (index) => argTypes[index] ?? 'num')),
             buffer(STORAGE, values), results, faults
         ];
         const encoder = device.createCommandEncoder();
@@ -120,12 +122,23 @@ async function run({ device, layout, pipeline }, kernel, { start, count, items, 
         if (number !== NO_FAULT || rounds !== NO_FAULT) {
             return { fault: start + Math.min(number, rounds), why: number < rounds ? 'number' : 'rounds' };
         }
-        return { values: Float64Array.from(new Float32Array(content, FAULTS_SIZE, count)) };
+        return { values: Float64Array.from(new VIEWS[result](content, FAULTS_SIZE, count)) };
     }
     finally {
         for (const made of buffers)
             made.destroy();
     }
+}
+/** Every number travels as 32 bits, so that integers and fractions can share a buffer. */
+const VIEWS = { num: Float32Array, f32: Float32Array, i32: Int32Array, u32: Uint32Array, bool: Uint32Array };
+function toBits(values, typeAt) {
+    const bits = new Uint32Array(values.length);
+    const views = { num: new Float32Array(bits.buffer), i32: new Int32Array(bits.buffer), u32: bits };
+    for (let index = 0; index < values.length; index++) {
+        const type = typeAt(index);
+        views[type === 'f32' ? 'num' : type === 'bool' ? 'u32' : type][index] = values[index];
+    }
+    return bits;
 }
 /** A device tells that it was lost a moment after the work on it failed. */
 function isLost(device) {

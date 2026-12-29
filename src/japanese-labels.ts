@@ -7,6 +7,8 @@ export const japaneseLabels: Readonly<Record<string, string>> = {
   lastTask: '最後に開始した計算',
   taskInfo: '計算 [TASK] の [INFO]',
   cancelTask: '計算 [TASK] を取り消す',
+  convertNumber: '[VALUE] を [TYPE] に変換',
+  bitwise: '[A] [OPERATION] [B]（[TYPE]）',
   canConvert: '関数 [FUNCTION] は変換できる？',
   lastError: '計算の最後のエラー'
 };
