@@ -86,9 +86,25 @@ number [5] (from 0) of buffer [map]
 start computing [smooth] for (buffer [map]) arguments [{}] on [auto] into buffer [map] then call [draw]
 ```
 
-- The items are a JSON array, `buffer [name]`, or a count. Results of one task can be the items of the next.
+- The items are a JSON array, `buffer [name]`, an array of TurboWarp-Arrays, or a count. Results of one task can be the items of the next.
 - A task takes a copy of its items, and the buffer changes only when the task is done.
 - A buffer holds up to 1,048,576 numbers, and all of them together 16,777,216. They are shared by all sprites and are not saved with the project.
+
+### Pictures and arrays of other extensions
+
+Start blocks also take arrays of [TurboWarp-Arrays](https://github.com/kubohiroya/turbowarp-arrays), such as the picture of a costume or a result of [TurboWarp-Parallel](https://github.com/kubohiroya/turbowarp-parallel). `copy of buffer [name] as array` gives the results back to them.
+
+```text
+set [photo] to (costume [photo] as picture with width [200])
+start computing [brighter] for (photo) arguments [{}] on [auto] into buffer [out] then call [show]
+
+define function [show]
+  look like picture (copy of array (copy of buffer [out] as array) as [color])
+```
+
+- Every number of the array is an item. In a picture, these are red, green, blue and opacity, pixel by pixel, so the number of an item says which one it is: `(number) mod 4` is 3 for an opacity.
+- The results keep the rows and columns of the array.
+- The stop button deletes arrays. Buffers stay until the project is closed.
 
 ### Handwritten functions
 
@@ -126,7 +142,7 @@ fn kernel(x: f32, by: f32) -> f32 { return x * by; }
 
 ## Load the extension
 
-Load it unsandboxed from `https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-compute@0.5.0/dist/compute.js`. WebGPU, variables and calls need 0.2.0 or newer, number types 0.3.0, buffers and handwritten functions 0.4.0, marks in the editor 0.5.0.
+Load it unsandboxed from `https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-compute@0.6.0/dist/compute.js`. WebGPU, variables and calls need 0.2.0 or newer, number types 0.3.0, buffers and handwritten functions 0.4.0, marks in the editor 0.5.0, arrays of other extensions 0.6.0.
 
 ## Block reference
 
@@ -228,7 +244,7 @@ Tasks that start afterwards, in any sprite, fail with `TIMEOUT` when they take l
 
 ### `start computing [FUNCTION] for [ITEMS] arguments [ARGS] on [ENGINE] into buffer [BUFFER] then call [THEN]`
 
-Like the other start blocks, but keeps the results in a buffer, for up to 1,048,576 items. The items are a JSON array, `buffer [BUFFER]`, or a count, where every item is its own number from 0. The function to call afterwards gets the name of the buffer as `result`, or empty text after an error. The buffer changes only when the task is done.
+Like the other start blocks, but keeps the results in a buffer, for up to 1,048,576 items. The items are a JSON array, `buffer [BUFFER]`, an array of TurboWarp-Arrays, or a count, where every item is its own number from 0. The function to call afterwards gets the name of the buffer as `result`, or empty text after an error. The buffer changes only when the task is done.
 
 | Property | Value |
 |---|---|
@@ -257,7 +273,7 @@ Starts the same work and reports a promise for the name of the buffer, to use wi
 
 ### `set buffer [BUFFER] to [NUMBERS] as [TYPE]`
 
-Fills a buffer with the numbers of a JSON array or a copy of another buffer. Every number has to fit into the type. Buffers are shared by all sprites and are not saved with the project.
+Fills a buffer with the numbers of a JSON array, or a copy of another buffer or of an array of TurboWarp-Arrays. Every number has to fit into the type. Buffers are shared by all sprites and are not saved with the project.
 
 | Property | Value |
 |---|---|
@@ -276,6 +292,16 @@ Names a buffer as the items of a start block, so that its numbers never become t
 | Type | Reporter |
 | Opcode | `buffer` |
 | `BUFFER` | String, default: `numbers` |
+
+### `copy of buffer [BUFFER] as array`
+
+Makes an array for the blocks of TurboWarp-Arrays and the tasks of TurboWarp-Parallel. The results for the items of a picture or a table have its rows and columns. The copy is deleted when the project stops; the buffer stays.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `bufferArray` |
+| `BUFFER` | String, default: `results` |
 
 ### `number [INDEX] (from 0) of buffer [BUFFER]`
 

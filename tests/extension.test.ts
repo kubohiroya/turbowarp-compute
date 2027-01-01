@@ -1,3 +1,4 @@
+import {installArrays} from '@kubohiroya/turbowarp-arrays/port';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import definitions from '../src/block-definitions.json' with {type: 'json'};
 import {bundleModuleMetadata, createExtension} from '../src/bundle-module.js';
@@ -239,6 +240,41 @@ describe('starting a task', () => {
     expect([extension.bufferLength({BUFFER: 'out'}), item(0, 'later')]).toEqual([0, 8]);
     listeners.RUNTIME_DISPOSED!();
     expect(extension.bufferLength({BUFFER: 'later'})).toBe(0);
+  });
+
+  it('computes with arrays of other extensions, and gives them copies of its buffers', () => {
+    const arrays = installArrays(runtime as never);
+    const text = (...given: Parameters<typeof arrays.adopt>) => JSON.stringify(arrays.adopt(...given));
+    const into = (ITEMS: unknown, FUNCTION = 'scale') => {
+      extension.startInto({FUNCTION, ITEMS, ARGS: FUNCTION === 'scale' ? '{"by":2}' : '{}', BUFFER: 'out', THEN: 'show', ENGINE: 'auto'}, util);
+      if (!extension.lastError()) finish();
+      return extension.lastError();
+    };
+    const copied = (BUFFER = 'out') => {
+      const given = extension.bufferArray({BUFFER}, util);
+      const {array, shape} = arrays.read(arrays.parse(given));
+      return [array.constructor.name, shape, [...array as Float64Array]];
+    };
+    const picture = text(new Uint8ClampedArray([1, 2, 3, 255, 4, 5, 6, 255]), {shape: [2, 1, 4]});
+    expect([into(picture), copied()]).toEqual(['', ['Float64Array', [2, 1, 4], [2, 4, 6, 510, 8, 10, 12, 510]]]);
+    // The shape goes on from buffer to buffer, and the array stays as it was.
+    expect([into(extension.buffer({BUFFER: 'out'}), 'big'), copied()]).toEqual(['', ['Uint8Array', [2, 1, 4], [0, 0, 1, 1, 1, 1, 1, 1]]]);
+    expect([...arrays.read(arrays.parse(picture)).array as Uint8ClampedArray]).toEqual([1, 2, 3, 255, 4, 5, 6, 255]);
+    extension.setBuffer({BUFFER: 'table', NUMBERS: text(new Int16Array([1, -2]), {shape: [1, 2]}), TYPE: 'i32'});
+    expect([extension.lastError(), copied('table')]).toEqual(['', ['Int32Array', [1, 2], [1, -2]]]);
+    expect([into(3, 'faster'), copied()]).toEqual(['', ['Float64Array', [3], [0, 3, 6]]]);
+    start('scale', text(new Int32Array([1, 2])), '{"by":2}');
+    finish();
+    expect(calls.at(-1)!.args).toMatchObject({result: [2, 4]});
+
+    expect(into(text(new Float64Array([1, Infinity])))).toBe('INVALID_INPUT: Item 1 (from 0) must be a number.');
+    expect(into(text(new Float32Array([0.5])), 'big')).toContain('must be a whole number');
+    expect(into(text(new BigInt64Array(1)))).toBe('INVALID_INPUT: Integers of 64 bits cannot be computed with.');
+    expect(into(text(new Uint8Array(1048577)))).toMatch(/^LIMIT: 1048577 items/);
+    const lent = text(new Uint8Array(1));
+    arrays.lend(arrays.parse(lent));
+    expect([into(lent), into('{"$array":"gone"}')]).toEqual([expect.stringMatching(/^LENT: /), expect.stringMatching(/^NOT_FOUND: /)]);
+    expect([extension.bufferArray({BUFFER: 'none'}, util), extension.lastError()]).toEqual(['', 'INVALID_INPUT: There is no buffer none.']);
   });
 
   it('starts tasks with the time limit that was set', () => {

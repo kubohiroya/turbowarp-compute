@@ -11,6 +11,7 @@ export const japaneseLabels = {
     promiseInto: '計算を開始 関数 [FUNCTION] を [ITEMS] に 引数 [ARGS] 実行先 [ENGINE] 結果をバッファー [BUFFER] に入れる',
     setBuffer: 'バッファー [BUFFER] を [NUMBERS] にする（[TYPE]）',
     buffer: 'バッファー [BUFFER]',
+    bufferArray: 'バッファー [BUFFER] を配列データに写す',
     bufferItem: 'バッファー [BUFFER] の [INDEX] 番（0から）',
     bufferLength: 'バッファー [BUFFER] の長さ',
     replaceItem: 'バッファー [BUFFER] の [INDEX] 番（0から）を [VALUE] にする',

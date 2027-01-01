@@ -14,6 +14,216 @@ var extension_config_default = {
 // src/config.ts
 var extensionConfig = Object.freeze(extension_config_default);
 
+// node_modules/.pnpm/@kubohiroya+turbowarp-arrays@0.1.0/node_modules/@kubohiroya/turbowarp-arrays/lib-module/errors.js
+var ArrayError = class extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+    this.name = "ArrayError";
+  }
+};
+
+// node_modules/.pnpm/@kubohiroya+turbowarp-arrays@0.1.0/node_modules/@kubohiroya/turbowarp-arrays/lib-module/types.js
+var KINDS = {
+  f64: Float64Array,
+  f32: Float32Array,
+  i32: Int32Array,
+  u32: Uint32Array,
+  i16: Int16Array,
+  u16: Uint16Array,
+  i8: Int8Array,
+  u8: Uint8Array,
+  color: Uint8ClampedArray
+};
+var NAMES = {
+  ...Object.fromEntries(Object.entries(KINDS).map(([kind, { name }]) => [name, kind])),
+  BigInt64Array: "i64",
+  BigUint64Array: "u64"
+};
+var tagOf = (array) => Object.prototype.toString.call(array).slice(8, -1);
+var kindOf = (array) => NAMES[tagOf(array)];
+var isNumberArray = (value) => ArrayBuffer.isView(value) && Object.hasOwn(NAMES, tagOf(value));
+var isWhole = ({ buffer, byteLength }) => tagOf(buffer) === "ArrayBuffer" && buffer.byteLength === byteLength;
+function checkShape(shape, length) {
+  const fits2 = shape.length >= 1 && shape.length <= 3 && shape.every((size) => Number.isSafeInteger(size) && size >= 0) && shape.reduce((product, size) => product * size, 1) === length;
+  if (!fits2)
+    throw new ArrayError("SHAPE", `${length} numbers do not have the shape ${shape.join(" x ")}.`);
+  return Object.freeze([...shape]);
+}
+
+// node_modules/.pnpm/@kubohiroya+turbowarp-arrays@0.1.0/node_modules/@kubohiroya/turbowarp-arrays/lib-module/table.js
+var MAX_BYTES = 256 * 1024 * 1024;
+var MAX_ARRAYS = 4096;
+var MAX_REMEMBERED = 256;
+var PROBLEMS = {
+  lent: ["LENT", "is lent to a task"],
+  moved: ["MOVED", "was handed over to a task"],
+  lost: ["LOST", "was lost together with the task it was lent to"]
+};
+var ArrayTable = class {
+  constructor(maxBytes = MAX_BYTES) {
+    this.maxBytes = maxBytes;
+    this.version = 1;
+    this.all = /* @__PURE__ */ new Map();
+    this.gone = /* @__PURE__ */ new Set();
+    this.visit = Math.random().toString(36).slice(2, 8).padEnd(6, "0");
+    this.used = 0;
+    this.nextId = 1;
+  }
+  /** Bytes of all arrays that are here or lent. */
+  get bytes() {
+    return this.used;
+  }
+  get count() {
+    return this.all.size - this.gone.size;
+  }
+  adopt(given, { shape, owner = "", keep = "run" } = {}) {
+    if (!isNumberArray(given))
+      throw new ArrayError("INVALID_INPUT", "Only typed arrays can be kept.");
+    if (this.count >= MAX_ARRAYS)
+      throw new ArrayError("LIMIT", `There are ${MAX_ARRAYS} arrays already. Delete some of them.`);
+    if (this.used + given.byteLength > this.maxBytes) {
+      throw new ArrayError("LIMIT", `All arrays together can take ${this.maxBytes} bytes. Delete some of them.`);
+    }
+    const checked = checkShape(shape ?? [given.length], given.length);
+    const id = `a${this.nextId++}-${this.visit}`;
+    this.all.set(id, { owner, keep, state: "ready", ...measured(given, checked) });
+    this.used += given.byteLength;
+    return Object.freeze({ $array: id });
+  }
+  read(ref) {
+    const { array, shape } = this.ready(ref);
+    return { array, shape };
+  }
+  edit(ref) {
+    return this.read(ref);
+  }
+  reshape(ref, shape) {
+    const entry = this.ready(ref);
+    entry.shape = checkShape(shape, entry.length);
+  }
+  info(ref) {
+    const entry = this.all.get(ref?.$array);
+    if (!entry)
+      return void 0;
+    const { state, type, shape, length, byteLength } = entry;
+    return { state, type, shape, length, byteLength };
+  }
+  take(ref) {
+    const entry = this.ready(ref);
+    const { array, shape } = entry;
+    this.useUp(ref.$array, entry, "moved");
+    return { array, shape };
+  }
+  lend(ref) {
+    const id = ref?.$array;
+    const entry = this.ready(ref);
+    const { array, shape } = entry;
+    entry.array = void 0;
+    entry.state = "lent";
+    let open = true;
+    const end = () => {
+      const was = open;
+      open = false;
+      return was && this.all.get(id) === entry;
+    };
+    return {
+      array,
+      shape,
+      restore: (given, newShape) => {
+        if (!isNumberArray(given))
+          throw new ArrayError("INVALID_INPUT", "Only typed arrays can be given back.");
+        const checked = checkShape(newShape ?? (given.length === entry.length ? shape : [given.length]), given.length);
+        if (!end())
+          return;
+        this.used += given.byteLength - entry.byteLength;
+        Object.assign(entry, { state: "ready" }, measured(given, checked));
+      },
+      lose: () => {
+        if (end())
+          this.useUp(id, entry, "lost");
+      }
+    };
+  }
+  release(ref) {
+    return this.remove(ref?.$array);
+  }
+  parse(value) {
+    let given = value;
+    if (typeof value === "string")
+      try {
+        given = JSON.parse(value);
+      } catch {
+      }
+    const id = typeof given === "object" && given !== null ? given.$array : void 0;
+    if (typeof id !== "string")
+      throw new ArrayError("INVALID_INPUT", `${value === "" ? "An empty value" : "The value"} is not an array.`);
+    return { $array: id };
+  }
+  releaseOwner(owner) {
+    for (const [id, entry] of this.all)
+      if (entry.owner === owner)
+        this.remove(id);
+  }
+  endRun() {
+    for (const [id, { keep }] of this.all)
+      if (keep === "run")
+        this.remove(id);
+  }
+  clear() {
+    this.all.clear();
+    this.gone.clear();
+    this.used = 0;
+  }
+  ready(ref) {
+    const entry = this.all.get(ref?.$array);
+    if (!entry)
+      throw new ArrayError("NOT_FOUND", `There is no array ${String(ref?.$array)}. It was deleted, or the project was stopped.`);
+    if (entry.state !== "ready") {
+      const [code, text2] = PROBLEMS[entry.state];
+      throw new ArrayError(code, `The array ${ref.$array} ${text2}.`);
+    }
+    return entry;
+  }
+  useUp(id, entry, state) {
+    this.used -= entry.byteLength;
+    entry.array = void 0;
+    entry.state = state;
+    this.gone.add(id);
+    if (this.gone.size > MAX_REMEMBERED)
+      this.remove(this.gone.values().next().value);
+  }
+  remove(id) {
+    const entry = this.all.get(id);
+    if (!entry)
+      return false;
+    if (!this.gone.delete(id))
+      this.used -= entry.byteLength;
+    return this.all.delete(id);
+  }
+};
+function measured(given, shape) {
+  const array = isWhole(given) ? given : given.slice();
+  return { array, shape, type: kindOf(array), length: array.length, byteLength: array.byteLength };
+}
+
+// node_modules/.pnpm/@kubohiroya+turbowarp-arrays@0.1.0/node_modules/@kubohiroya/turbowarp-arrays/lib-module/port.js
+var ARRAYS_PORT = Symbol.for("@kubohiroya/turbowarp-arrays/arrays/v1");
+function installArrays(runtime) {
+  const existing = Reflect.get(runtime, ARRAYS_PORT);
+  if (existing)
+    return existing;
+  const table = new ArrayTable();
+  Object.defineProperty(runtime, ARRAYS_PORT, { value: table, configurable: true });
+  runtime.on?.("PROJECT_STOP_ALL", () => table.endRun());
+  runtime.on?.("RUNTIME_DISPOSED", () => table.clear());
+  runtime.on?.("targetWasRemoved", (target) => {
+    if (target)
+      table.releaseOwner(target.id);
+  });
+  return table;
+}
+
 // src/block-definitions.json
 var block_definitions_default = {
   extensionName: "Compute",
@@ -178,7 +388,7 @@ var block_definitions_default = {
       opcode: "startInto",
       blockType: "COMMAND",
       text: "start computing [FUNCTION] for [ITEMS] arguments [ARGS] on [ENGINE] into buffer [BUFFER] then call [THEN]",
-      description: "Like the other start blocks, but keeps the results in a buffer, for up to 1,048,576 items. The items are a JSON array, `buffer [BUFFER]`, or a count, where every item is its own number from 0. The function to call afterwards gets the name of the buffer as `result`, or empty text after an error. The buffer changes only when the task is done.",
+      description: "Like the other start blocks, but keeps the results in a buffer, for up to 1,048,576 items. The items are a JSON array, `buffer [BUFFER]`, an array of TurboWarp-Arrays, or a count, where every item is its own number from 0. The function to call afterwards gets the name of the buffer as `result`, or empty text after an error. The buffer changes only when the task is done.",
       arguments: {
         FUNCTION: {
           type: "STRING",
@@ -240,7 +450,7 @@ var block_definitions_default = {
       opcode: "setBuffer",
       blockType: "COMMAND",
       text: "set buffer [BUFFER] to [NUMBERS] as [TYPE]",
-      description: "Fills a buffer with the numbers of a JSON array or a copy of another buffer. Every number has to fit into the type. Buffers are shared by all sprites and are not saved with the project.",
+      description: "Fills a buffer with the numbers of a JSON array, or a copy of another buffer or of an array of TurboWarp-Arrays. Every number has to fit into the type. Buffers are shared by all sprites and are not saved with the project.",
       arguments: {
         BUFFER: {
           type: "STRING",
@@ -266,6 +476,18 @@ var block_definitions_default = {
         BUFFER: {
           type: "STRING",
           defaultValue: "numbers"
+        }
+      }
+    },
+    {
+      opcode: "bufferArray",
+      blockType: "REPORTER",
+      text: "copy of buffer [BUFFER] as array",
+      description: "Makes an array for the blocks of TurboWarp-Arrays and the tasks of TurboWarp-Parallel. The results for the items of a picture or a table have its rows and columns. The copy is deleted when the project stops; the buffer stays.",
+      arguments: {
+        BUFFER: {
+          type: "STRING",
+          defaultValue: "results"
         }
       }
     },
@@ -640,44 +862,72 @@ var MAX_BUFFER = 1048576;
 var MAX_BUFFERED = 16 * MAX_BUFFER;
 var ARRAYS = { num: Float64Array, f32: Float32Array, i32: Int32Array, u32: Uint32Array, bool: Uint8Array };
 var Buffers = class {
-  constructor() {
+  constructor(arrays) {
+    this.arrays = arrays;
     this.all = /* @__PURE__ */ new Map();
   }
   get(name) {
-    return this.all.get(name);
+    const entry = this.all.get(name);
+    if (!entry) return void 0;
+    const { array, shape } = this.arrays.read(entry.ref);
+    return { type: entry.type, numbers: array, shape };
+  }
+  /** What an array of TurboWarp-Arrays holds now. */
+  given(value) {
+    const { array, shape } = this.arrays.read(this.arrays.parse(value));
+    if (array instanceof BigInt64Array || array instanceof BigUint64Array) {
+      throw new ComputeError("INVALID_INPUT", "Integers of 64 bits cannot be computed with.");
+    }
+    return { type: array instanceof Int32Array ? "i32" : array instanceof Uint32Array ? "u32" : void 0, numbers: array, shape };
   }
   /** Copies the numbers, which have to fit into the type. */
-  set(name, type, numbers) {
+  set(name, type, numbers, shape) {
     if (numbers.length > MAX_BUFFER) throw new ComputeError("LIMIT", `${numbers.length} numbers are more than the ${MAX_BUFFER} a buffer can take.`);
     let others = 0;
-    for (const [other, { numbers: { length } }] of this.all) if (other !== name) others += length;
+    for (const [other, { length }] of this.all) if (other !== name) others += length;
     if (others + numbers.length > MAX_BUFFERED) {
       throw new ComputeError("LIMIT", `All buffers together can take ${MAX_BUFFERED} numbers. Delete some of them.`);
     }
-    this.all.set(name, { type, numbers: ARRAYS[type].from(numbers) });
+    const ref = this.arrays.adopt(ARRAYS[type].from(numbers), { shape, keep: "project" });
+    this.delete(name);
+    this.all.set(name, { type, ref, length: numbers.length });
+  }
+  /** A copy for the blocks of TurboWarp-Arrays and other extensions. It ends with the run, as all arrays of blocks do. */
+  toArray(name, owner) {
+    const buffer = this.get(name);
+    if (!buffer) throw noBuffer(name);
+    return this.arrays.adopt(buffer.numbers.slice(), { shape: buffer.shape, owner });
   }
   /** Counted from 0. Empty text where there is nothing, as for a list. */
   item(name, index) {
-    const buffer = this.all.get(name);
+    const buffer = this.get(name);
     const value = buffer?.numbers[index];
     if (value === void 0) return "";
     return buffer.type === "bool" ? value === 1 : value;
   }
   replace(name, index, value) {
-    const buffer = this.all.get(name);
-    if (buffer?.numbers[index] === void 0) return;
-    const { type, numbers } = buffer;
+    const entry = this.all.get(name);
+    if (!entry) return;
+    const numbers = this.arrays.edit(entry.ref).array;
+    if (numbers[index] === void 0) return;
+    const { type } = entry;
     const fitting = type === "bool" ? Number(value !== 0) : fit[type](value);
     if (!isInteger(type) && !Number.isFinite(fitting)) throw new ComputeError("INVALID_INPUT", `${value} does not fit into the buffer ${name}.`);
     numbers[index] = fitting;
   }
+  length(name) {
+    return this.all.get(name)?.length ?? 0;
+  }
   delete(name) {
+    const entry = this.all.get(name);
+    if (entry) this.arrays.release(entry.ref);
     this.all.delete(name);
   }
   clear() {
-    this.all.clear();
+    for (const name of [...this.all.keys()]) this.delete(name);
   }
 };
+var noBuffer = (name) => new ComputeError("INVALID_INPUT", `There is no buffer ${name}.`);
 
 // src/wat.ts
 var TYPE_CODES = { i32: 127, i64: 126, f32: 125, f64: 124 };
@@ -1862,8 +2112,8 @@ var Lowering = class _Lowering {
       if (["floor", "ceiling", "round"].includes(name) || name === "abs" && type === "u32") return value;
       if (name !== "abs") this.fail(
         block,
-        `${name} does not take ${NAMES[type]}; convert it to f32 or f64 first`,
-        `${name} \u306F ${NAMES[type]} \u3092\u53D7\u3051\u53D6\u308C\u307E\u305B\u3093\u3002\u5148\u306B f32 \u304B f64 \u306B\u5909\u63DB\u3057\u3066\u304F\u3060\u3055\u3044`
+        `${name} does not take ${NAMES2[type]}; convert it to f32 or f64 first`,
+        `${name} \u306F ${NAMES2[type]} \u3092\u53D7\u3051\u53D6\u308C\u307E\u305B\u3093\u3002\u5148\u306B f32 \u304B f64 \u306B\u5909\u63DB\u3057\u3066\u304F\u3060\u3055\u3044`
       );
     }
     return { op: "math", name, ...typed2(type), value };
@@ -1876,7 +2126,7 @@ var Lowering = class _Lowering {
     if (follows(right)) return { type: types[0], left, right: this.bring(block, right, types[0], OTHER_SIDE) };
     return this.fail(
       block,
-      `${NAMES[types[0]]} and ${NAMES[types[1]]} cannot be mixed; convert one of them first`,
+      `${NAMES2[types[0]]} and ${NAMES2[types[1]]} cannot be mixed; convert one of them first`,
       `${JAPANESE_NAMES[types[0]]}\u3068${JAPANESE_NAMES[types[1]]}\u306F\u6DF7\u305C\u3089\u308C\u307E\u305B\u3093\u3002\u5148\u306B\u7247\u65B9\u3092\u5909\u63DB\u3057\u3066\u304F\u3060\u3055\u3044`
     );
   }
@@ -1886,14 +2136,14 @@ var Lowering = class _Lowering {
     if (!follows(value)) {
       this.fail(
         block,
-        `${what} is ${NAMES[type]}, but the value is ${NAMES[typeOf(value)]}; convert it first`,
+        `${what} is ${NAMES2[type]}, but the value is ${NAMES2[typeOf(value)]}; convert it first`,
         `${japanese}\u306F${JAPANESE_NAMES[type]}\u3067\u3059\u304C\u3001\u5024\u306F${JAPANESE_NAMES[typeOf(value)]}\u3067\u3059\u3002\u5148\u306B\u5909\u63DB\u3057\u3066\u304F\u3060\u3055\u3044`
       );
     }
     if (value.op === "const" && (isInteger(type) ? fit[type](value.value) !== value.value : !Number.isFinite(fit[type](value.value)))) {
       this.fail(
         block,
-        `${what} is ${NAMES[type]}, which cannot hold ${value.value}`,
+        `${what} is ${NAMES2[type]}, which cannot hold ${value.value}`,
         `${japanese}\u306F${JAPANESE_NAMES[type]}\u306A\u306E\u3067\u3001${value.value} \u3092\u5165\u308C\u3089\u308C\u307E\u305B\u3093`
       );
     }
@@ -1958,7 +2208,7 @@ var Lowering = class _Lowering {
   local(block, name, type) {
     const known = this.locals.get(name);
     if (known && known.type !== type) {
-      const [both, japanese] = known.type === "bool" || type === "bool" ? ["numbers and booleans", "\u6570\u3068\u771F\u507D\u5024"] : [`${NAMES[known.type]} and ${NAMES[type]}`, `${JAPANESE_NAMES[known.type]}\u3068${JAPANESE_NAMES[type]}`];
+      const [both, japanese] = known.type === "bool" || type === "bool" ? ["numbers and booleans", "\u6570\u3068\u771F\u507D\u5024"] : [`${NAMES2[known.type]} and ${NAMES2[type]}`, `${JAPANESE_NAMES[known.type]}\u3068${JAPANESE_NAMES[type]}`];
       this.fail(block, `The thread variable ${name} holds both ${both}`, `\u30B9\u30EC\u30C3\u30C9\u5909\u6570 ${name} \u306B${japanese}\u306E\u4E21\u65B9\u3092\u5165\u308C\u3066\u3044\u307E\u3059`);
     }
     const local = known ?? { index: this.locals.size, type };
@@ -1973,7 +2223,7 @@ var Lowering = class _Lowering {
   }
 };
 var keyOf = ({ targetId, blockId }) => JSON.stringify([targetId, blockId]);
-var NAMES = { num: "a number without a type", f32: "f32", i32: "i32", u32: "u32" };
+var NAMES2 = { num: "a number without a type", f32: "f32", i32: "i32", u32: "u32" };
 var JAPANESE_NAMES = { num: "\u578B\u3092\u6307\u5B9A\u3057\u306A\u3044\u6570", f32: " f32 ", i32: " i32 ", u32: " u32 " };
 var OTHER_SIDE = ["The other side", "\u3082\u3046\u4E00\u65B9"];
 var typed2 = (type) => type === "num" ? {} : { type };
@@ -2028,10 +2278,11 @@ function readGiven(value, buffers) {
     return { list: given };
   }
   if (typeof given === "number") return readCount(given);
+  if (typeof given?.$array === "string") return { buffer: buffers.given(given) };
   const name = given?.$buffer;
   if (typeof name !== "string") throw invalid("The items must be a JSON array or a buffer.");
   const buffer = buffers.get(name);
-  if (!buffer) throw invalid(`There is no buffer ${name}.`);
+  if (!buffer) throw noBuffer(name);
   return { buffer };
 }
 function readCount(value) {
@@ -2079,6 +2330,7 @@ var japaneseLabels = {
   promiseInto: "\u8A08\u7B97\u3092\u958B\u59CB \u95A2\u6570 [FUNCTION] \u3092 [ITEMS] \u306B \u5F15\u6570 [ARGS] \u5B9F\u884C\u5148 [ENGINE] \u7D50\u679C\u3092\u30D0\u30C3\u30D5\u30A1\u30FC [BUFFER] \u306B\u5165\u308C\u308B",
   setBuffer: "\u30D0\u30C3\u30D5\u30A1\u30FC [BUFFER] \u3092 [NUMBERS] \u306B\u3059\u308B\uFF08[TYPE]\uFF09",
   buffer: "\u30D0\u30C3\u30D5\u30A1\u30FC [BUFFER]",
+  bufferArray: "\u30D0\u30C3\u30D5\u30A1\u30FC [BUFFER] \u3092\u914D\u5217\u30C7\u30FC\u30BF\u306B\u5199\u3059",
   bufferItem: "\u30D0\u30C3\u30D5\u30A1\u30FC [BUFFER] \u306E [INDEX] \u756A\uFF080\u304B\u3089\uFF09",
   bufferLength: "\u30D0\u30C3\u30D5\u30A1\u30FC [BUFFER] \u306E\u9577\u3055",
   replaceItem: "\u30D0\u30C3\u30D5\u30A1\u30FC [BUFFER] \u306E [INDEX] \u756A\uFF080\u304B\u3089\uFF09\u3092 [VALUE] \u306B\u3059\u308B",
@@ -2710,7 +2962,6 @@ var ComputeExtension = class {
   constructor(scratch, manager) {
     this.scratch = scratch;
     this.tasks = /* @__PURE__ */ new Map();
-    this.buffers = new Buffers();
     /** By the hat of the function and the language. */
     this.implementations = /* @__PURE__ */ new Map();
     this.timeoutMs = DEFAULT_TIMEOUT_MS;
@@ -2718,6 +2969,7 @@ var ComputeExtension = class {
     this.error = "";
     this.manager = manager ?? new TaskManager({ createWorker: makeWorker });
     this.runtime = scratch.vm?.runtime;
+    this.buffers = new Buffers(installArrays(this.runtime ?? {}));
     if (this.runtime) {
       const notes = { notes: (targetId, locale) => this.conversionNotes(targetId, locale) };
       this.runtime[CONVERSION_NOTES_PORT] = notes;
@@ -2875,18 +3127,27 @@ var ComputeExtension = class {
   setBuffer({ BUFFER, NUMBERS, TYPE }) {
     this.attempt(() => {
       const type = NUMBER_TYPES[this.scratch.Cast.toString(TYPE)] ?? "num";
-      const input = readItems(this.itemsOf({ ITEMS: NUMBERS }), { rule: "number", type }, MAX_BUFFER);
-      if ("items" in input) this.buffers.set(this.scratch.Cast.toString(BUFFER), type, input.items);
+      const given = this.itemsOf({ ITEMS: NUMBERS });
+      const input = readItems(given, { rule: "number", type }, MAX_BUFFER);
+      if ("items" in input) this.buffers.set(this.scratch.Cast.toString(BUFFER), type, input.items, shapeOf(given));
     });
   }
   buffer({ BUFFER }) {
     return JSON.stringify({ $buffer: this.scratch.Cast.toString(BUFFER) });
   }
+  /** For the blocks of TurboWarp-Arrays and the tasks of TurboWarp-Parallel. */
+  bufferArray({ BUFFER }, util) {
+    let array = "";
+    this.attempt(() => {
+      array = JSON.stringify(this.buffers.toArray(this.scratch.Cast.toString(BUFFER), util.target.id));
+    });
+    return array;
+  }
   bufferItem({ BUFFER, INDEX }) {
     return this.buffers.item(this.scratch.Cast.toString(BUFFER), this.scratch.Cast.toNumber(INDEX));
   }
   bufferLength({ BUFFER }) {
-    return this.buffers.get(this.scratch.Cast.toString(BUFFER))?.numbers.length ?? 0;
+    return this.buffers.length(this.scratch.Cast.toString(BUFFER));
   }
   replaceItem({ BUFFER, INDEX, VALUE }) {
     this.attempt(() => this.buffers.replace(
@@ -2956,7 +3217,8 @@ var ComputeExtension = class {
     };
     this.error = "";
     try {
-      const { request, program, source } = this.request(args, input(), targetId, into2 === void 0 ? MAX_ITEMS : MAX_BUFFER);
+      const given = input();
+      const { request, program, source } = this.request(args, given, targetId, into2 === void 0 ? MAX_ITEMS : MAX_BUFFER);
       task.handle = this.manager.submit(request, {
         onStarted: () => {
           task.state = "running";
@@ -2967,7 +3229,7 @@ var ComputeExtension = class {
         onSettled: (outcome) => {
           task.engine = outcome.stats.engine ?? "";
           task.ms = Math.round(outcome.stats.totalMs * 10) / 10;
-          finish(outcome.state === "done" ? this.keep(outcome.values, program, source, into2) : { state: outcome.state, error: describe(outcome.error) });
+          finish(outcome.state === "done" ? this.keep(outcome.values, program, source, into2, shapeOf(given)) : { state: outcome.state, error: describe(outcome.error) });
         }
       });
     } catch (error) {
@@ -2994,14 +3256,14 @@ var ComputeExtension = class {
     return { source, program: handwritten(source, language, written.source), outer: [] };
   }
   /** The outcome of a task that is done, in the buffer if there is one. */
-  keep(values, program, source, into2) {
+  keep(values, program, source, into2, shape) {
     const item = program.result !== "bool" && source.returns?.type === "integer" ? values.findIndex((value) => !Number.isInteger(value)) : -1;
     if (item >= 0) {
       return { state: "failed", error: describe(new ComputeError("NUMERIC", `Item ${item} (from 0) gives ${values[item]}, not a whole number.`, { item })) };
     }
     if (into2 === void 0) return { state: "done", result: program.result === "bool" ? Array.from(values, (value) => value === 1) : [...values] };
     try {
-      this.buffers.set(into2, program.result, values);
+      this.buffers.set(into2, program.result, values, shape);
       return { state: "done", result: into2 };
     } catch (error) {
       return { state: "failed", error: describe(error) };
@@ -3077,6 +3339,7 @@ var ComputeExtension = class {
     }
   }
 };
+var shapeOf = (given) => "buffer" in given ? given.buffer.shape : void 0;
 var implementationKey = ({ blockId }, language) => `${language} ${blockId}`;
 function readEngine(value) {
   if (value === "auto" || value === "wasm" || value === "js" || value === "webgpu") return value;
@@ -3084,7 +3347,7 @@ function readEngine(value) {
 }
 var noPort = () => new ComputeError("UNAVAILABLE", "Add TurboWarp-Named-Functions 0.22.0 or newer to the project.");
 function describe(error) {
-  if (error instanceof ComputeError) return `${error.code}: ${error.message}`;
+  if (error instanceof Error && "code" in error) return `${String(error.code)}: ${error.message}`;
   return String(error);
 }
 

@@ -1,3 +1,4 @@
+import { noBuffer } from './buffers.js';
 import { ComputeError } from './errors.js';
 import { isInteger } from './ir.js';
 import { ruleOf } from './lower.js';
@@ -54,12 +55,14 @@ export function readGiven(value, buffers) {
     }
     if (typeof given === 'number')
         return readCount(given);
+    if (typeof given?.$array === 'string')
+        return { buffer: buffers.given(given) };
     const name = given?.$buffer;
     if (typeof name !== 'string')
         throw invalid('The items must be a JSON array or a buffer.');
     const buffer = buffers.get(name);
     if (!buffer)
-        throw invalid(`There is no buffer ${name}.`);
+        throw noBuffer(name);
     return { buffer };
 }
 export function readCount(value) {

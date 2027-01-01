@@ -1,6 +1,6 @@
 {
   "name": "@kubohiroya/turbowarp-compute",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Run named functions on many numbers at once, converted from blocks to WebAssembly or WebGPU and shared out to Workers.",
   "author": {
     "name": "Hiroya Kubo",
@@ -106,5 +106,8 @@
       "schemaVersion": 1,
       "resources": []
     }
+  },
+  "dependencies": {
+    "@kubohiroya/turbowarp-arrays": "^0.1.0"
   }
 }

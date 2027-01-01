@@ -161,7 +161,7 @@
       "opcode": "startInto",
       "blockType": "COMMAND",
       "text": "start computing [FUNCTION] for [ITEMS] arguments [ARGS] on [ENGINE] into buffer [BUFFER] then call [THEN]",
-      "description": "Like the other start blocks, but keeps the results in a buffer, for up to 1,048,576 items. The items are a JSON array, `buffer [BUFFER]`, or a count, where every item is its own number from 0. The function to call afterwards gets the name of the buffer as `result`, or empty text after an error. The buffer changes only when the task is done.",
+      "description": "Like the other start blocks, but keeps the results in a buffer, for up to 1,048,576 items. The items are a JSON array, `buffer [BUFFER]`, an array of TurboWarp-Arrays, or a count, where every item is its own number from 0. The function to call afterwards gets the name of the buffer as `result`, or empty text after an error. The buffer changes only when the task is done.",
       "arguments": {
         "FUNCTION": {
           "type": "STRING",
@@ -223,7 +223,7 @@
       "opcode": "setBuffer",
       "blockType": "COMMAND",
       "text": "set buffer [BUFFER] to [NUMBERS] as [TYPE]",
-      "description": "Fills a buffer with the numbers of a JSON array or a copy of another buffer. Every number has to fit into the type. Buffers are shared by all sprites and are not saved with the project.",
+      "description": "Fills a buffer with the numbers of a JSON array, or a copy of another buffer or of an array of TurboWarp-Arrays. Every number has to fit into the type. Buffers are shared by all sprites and are not saved with the project.",
       "arguments": {
         "BUFFER": {
           "type": "STRING",
@@ -249,6 +249,18 @@
         "BUFFER": {
           "type": "STRING",
           "defaultValue": "numbers"
+        }
+      }
+    },
+    {
+      "opcode": "bufferArray",
+      "blockType": "REPORTER",
+      "text": "copy of buffer [BUFFER] as array",
+      "description": "Makes an array for the blocks of TurboWarp-Arrays and the tasks of TurboWarp-Parallel. The results for the items of a picture or a table have its rows and columns. The copy is deleted when the project stops; the buffer stays.",
+      "arguments": {
+        "BUFFER": {
+          "type": "STRING",
+          "defaultValue": "results"
         }
       }
     },

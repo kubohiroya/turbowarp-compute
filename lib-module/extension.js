@@ -1,3 +1,4 @@
+import { installArrays } from '@kubohiroya/turbowarp-arrays/port';
 import { extensionConfig } from './config.js';
 import definitions from './block-definitions.json' with { type: 'json' };
 import { Buffers, MAX_BUFFER } from './buffers.js';
@@ -20,7 +21,6 @@ export class ComputeExtension {
     constructor(scratch, manager) {
         this.scratch = scratch;
         this.tasks = new Map();
-        this.buffers = new Buffers();
         /** By the hat of the function and the language. */
         this.implementations = new Map();
         this.timeoutMs = DEFAULT_TIMEOUT_MS;
@@ -28,6 +28,7 @@ export class ComputeExtension {
         this.error = '';
         this.manager = manager ?? new TaskManager({ createWorker: makeWorker });
         this.runtime = scratch.vm?.runtime;
+        this.buffers = new Buffers(installArrays(this.runtime ?? {}));
         if (this.runtime) {
             const notes = { notes: (targetId, locale) => this.conversionNotes(targetId, locale) };
             this.runtime[CONVERSION_NOTES_PORT] = notes;
@@ -197,19 +198,26 @@ export class ComputeExtension {
     setBuffer({ BUFFER, NUMBERS, TYPE }) {
         this.attempt(() => {
             const type = NUMBER_TYPES[this.scratch.Cast.toString(TYPE)] ?? 'num';
-            const input = readItems(this.itemsOf({ ITEMS: NUMBERS }), { rule: 'number', type }, MAX_BUFFER);
+            const given = this.itemsOf({ ITEMS: NUMBERS });
+            const input = readItems(given, { rule: 'number', type }, MAX_BUFFER);
             if ('items' in input)
-                this.buffers.set(this.scratch.Cast.toString(BUFFER), type, input.items);
+                this.buffers.set(this.scratch.Cast.toString(BUFFER), type, input.items, shapeOf(given));
         });
     }
     buffer({ BUFFER }) {
         return JSON.stringify({ $buffer: this.scratch.Cast.toString(BUFFER) });
     }
+    /** For the blocks of TurboWarp-Arrays and the tasks of TurboWarp-Parallel. */
+    bufferArray({ BUFFER }, util) {
+        let array = '';
+        this.attempt(() => { array = JSON.stringify(this.buffers.toArray(this.scratch.Cast.toString(BUFFER), util.target.id)); });
+        return array;
+    }
     bufferItem({ BUFFER, INDEX }) {
         return this.buffers.item(this.scratch.Cast.toString(BUFFER), this.scratch.Cast.toNumber(INDEX));
     }
     bufferLength({ BUFFER }) {
-        return this.buffers.get(this.scratch.Cast.toString(BUFFER))?.numbers.length ?? 0;
+        return this.buffers.length(this.scratch.Cast.toString(BUFFER));
     }
     replaceItem({ BUFFER, INDEX, VALUE }) {
         this.attempt(() => this.buffers.replace(this.scratch.Cast.toString(BUFFER), this.scratch.Cast.toNumber(INDEX), this.scratch.Cast.toNumber(VALUE)));
@@ -281,14 +289,15 @@ export class ComputeExtension {
         };
         this.error = '';
         try {
-            const { request, program, source } = this.request(args, input(), targetId, into === undefined ? MAX_ITEMS : MAX_BUFFER);
+            const given = input();
+            const { request, program, source } = this.request(args, given, targetId, into === undefined ? MAX_ITEMS : MAX_BUFFER);
             task.handle = this.manager.submit(request, {
                 onStarted: () => { task.state = 'running'; },
                 onProgress: (done, total) => { task.progress = Math.floor((done / total) * 100); },
                 onSettled: (outcome) => {
                     task.engine = outcome.stats.engine ?? '';
                     task.ms = Math.round(outcome.stats.totalMs * 10) / 10;
-                    finish(outcome.state === 'done' ? this.keep(outcome.values, program, source, into)
+                    finish(outcome.state === 'done' ? this.keep(outcome.values, program, source, into, shapeOf(given))
                         : { state: outcome.state, error: describe(outcome.error) });
                 }
             });
@@ -320,7 +329,7 @@ export class ComputeExtension {
         return { source, program: handwritten(source, language, written.source), outer: [] };
     }
     /** The outcome of a task that is done, in the buffer if there is one. */
-    keep(values, program, source, into) {
+    keep(values, program, source, into, shape) {
         const item = program.result !== 'bool' && source.returns?.type === 'integer' ? values.findIndex((value) => !Number.isInteger(value)) : -1;
         if (item >= 0) {
             return { state: 'failed', error: describe(new ComputeError('NUMERIC', `Item ${item} (from 0) gives ${values[item]}, not a whole number.`, { item })) };
@@ -328,7 +337,7 @@ export class ComputeExtension {
         if (into === undefined)
             return { state: 'done', result: program.result === 'bool' ? Array.from(values, (value) => value === 1) : [...values] };
         try {
-            this.buffers.set(into, program.result, values);
+            this.buffers.set(into, program.result, values, shape);
             return { state: 'done', result: into };
         }
         catch (error) {
@@ -413,6 +422,8 @@ export class ComputeExtension {
         }
     }
 }
+/** There is one result for each item. So a picture or a table stays one. */
+const shapeOf = (given) => ('buffer' in given ? given.buffer.shape : undefined);
 /** Clones share the blocks of their sprite, and so what was written for them. */
 const implementationKey = ({ blockId }, language) => `${language} ${blockId}`;
 function readEngine(value) {
@@ -422,7 +433,8 @@ function readEngine(value) {
 }
 const noPort = () => new ComputeError('UNAVAILABLE', 'Add TurboWarp-Named-Functions 0.22.0 or newer to the project.');
 function describe(error) {
-    if (error instanceof ComputeError)
-        return `${error.code}: ${error.message}`;
+    // The errors of TurboWarp-Arrays have codes, too, but may come from a copy of it in another extension.
+    if (error instanceof Error && 'code' in error)
+        return `${String(error.code)}: ${error.message}`;
     return String(error);
 }

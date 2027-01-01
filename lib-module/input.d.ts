@@ -1,4 +1,4 @@
-import type { Buffers, NumberBuffer } from './buffers.js';
+import { type Buffers, type NumberBuffer } from './buffers.js';
 import type { FunctionSource } from './function-port.js';
 import { type Signature, type ValueType } from './ir.js';
 import type { Binding } from './kernel.js';
@@ -23,7 +23,7 @@ export declare function bindArguments(source: FunctionSource, params: Signature[
     args: number[];
     itemRule: ItemRule;
 };
-/** What a block was given as its items: a list, a buffer, or how many there are when an item is its own number. */
+/** What a block was given as its items: a list, a buffer or another array, or how many there are when an item is its own number. */
 export type GivenItems = {
     list: unknown[];
 } | {
