@@ -1,7 +1,7 @@
 import { installArrays } from '@kubohiroya/turbowarp-arrays/port';
 import { extensionConfig } from './config.js';
 import definitions from './block-definitions.json' with { type: 'json' };
-import { Buffers, MAX_BUFFER } from './buffers.js';
+import { Buffers, MAX_BUFFER, noBuffer } from './buffers.js';
 import { checkWat } from './engine-wasm.js';
 import { checkWgsl } from './engine-wgsl.js';
 import { CONVERSION_NOTES_PORT, noteText, readUses } from './conversion-notes.js';
@@ -12,6 +12,7 @@ import { isJapanese, japaneseLabels, japaneseMenuTexts } from './japanese-labels
 import { BIT_OPERATIONS, lowerFunction, NUMBER_TYPES } from './lower.js';
 import { DEFAULT_TIMEOUT_MS, TaskManager } from './manager.js';
 import { makeWorker } from './make-worker.js';
+import { checkGpuBytes, snapshot } from './read-arrays.js';
 import { bitOperation, fit } from './scratch-math.js';
 import { handwritten } from './signature.js';
 import { checkSinglePrecision } from './single-precision.js';
@@ -309,13 +310,22 @@ export class ComputeExtension {
     }
     request(args, given, targetId, max) {
         const engine = readEngine(this.scratch.Cast.toString(args.ENGINE));
-        const { source, program, outer: variables } = this.programFor(args.FUNCTION, engine, targetId);
+        const { source, program, outer: variables, arrays: sources } = this.programFor(args.FUNCTION, engine, targetId);
         const { bindings, args: values, itemRule } = bindArguments(source, program.params, args.ARGS, 'count' in given);
         const outer = variables.map((variable) => this.read(variable));
         const input = readItems(given, itemRule, max);
         if (engine === 'webgpu')
             checkSinglePrecision(program, input, values, outer, bindings);
-        return { request: { kernel: { program, bindings }, input, args: values, outer, engine, timeoutMs: this.timeoutMs }, program, source };
+        const arrays = this.readArrays(sources, engine === 'webgpu');
+        if (engine === 'webgpu')
+            checkGpuBytes(arrays);
+        const reading = arrays.length > 0;
+        return {
+            request: {
+                kernel: { program, bindings, ...(reading ? { arrays: arrays.map(({ kind }) => kind) } : {}) }, input, args: values, outer,
+                ...(reading ? { arrays } : {}), engine, timeoutMs: this.timeoutMs
+            }, program, source
+        };
     }
     /** What was written by hand for the engine comes before the blocks. */
     programFor(name, engine, targetId) {
@@ -326,11 +336,11 @@ export class ComputeExtension {
             return this.convert(name, targetId);
         if ('error' in written)
             throw written.error;
-        return { source, program: handwritten(source, language, written.source), outer: [] };
+        return { source, program: handwritten(source, language, written.source), outer: [], arrays: [] };
     }
     /** The outcome of a task that is done, in the buffer if there is one. */
     keep(values, program, source, into, shape) {
-        const item = program.result !== 'bool' && source.returns?.type === 'integer' ? values.findIndex((value) => !Number.isInteger(value)) : -1;
+        const item = ['num', 'f32'].includes(program.result) && source.returns?.type === 'integer' ? firstFraction(values) : -1;
         if (item >= 0) {
             return { state: 'failed', error: describe(new ComputeError('NUMERIC', `Item ${item} (from 0) gives ${values[item]}, not a whole number.`, { item })) };
         }
@@ -411,6 +421,20 @@ export class ComputeExtension {
         }
         return number;
     }
+    /** The arrays as they are now. One that is read under two names is copied once. */
+    readArrays(sources, gpu) {
+        const copies = new Map();
+        return sources.map((source) => {
+            const { name, variable } = source;
+            const value = variable && this.runtime?.getTargetById(variable.targetId)?.lookupVariableById(variable.id)?.value;
+            const found = variable ? this.buffers.given(value) : this.buffers.get(name);
+            if (!found)
+                throw noBuffer(name);
+            const taken = snapshot(source, found, gpu, copies.get(found.numbers));
+            copies.set(found.numbers, taken);
+            return taken;
+        });
+    }
     port() {
         return this.runtime?.[FUNCTION_CALLS_PORT];
     }
@@ -424,6 +448,13 @@ export class ComputeExtension {
     }
 }
 /** There is one result for each item. So a picture or a table stays one. */
+/** A loop, as `findIndex` takes several times as long for millions of numbers. */
+function firstFraction(values) {
+    for (let index = 0; index < values.length; index++)
+        if (!Number.isInteger(values[index]))
+            return index;
+    return -1;
+}
 const shapeOf = (given) => ('buffer' in given ? given.buffer.shape : undefined);
 /** Clones share the blocks of their sprite, and so what was written for them. */
 const implementationKey = ({ blockId }, language) => `${language} ${blockId}`;

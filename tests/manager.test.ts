@@ -8,6 +8,7 @@ import {createComputeWorker, type RangeRequest, type RangeResponse} from '../src
 class FakeWorker extends EventTarget {
   public static all: FakeWorker[] = [];
   public terminated = false;
+  public forgotten: number[] = [];
   public asked: {request: RangeRequest; answer: (made?: RangeResponse) => void; refuse: (error: Error) => void}[] = [];
   private readonly channel = new MessageChannel();
 
@@ -16,6 +17,7 @@ class FakeWorker extends EventTarget {
     FakeWorker.all.push(this);
     const real = createComputeWorker();
     expose({
+      forget: (task: number) => { this.forgotten.push(task); real.forget(task); },
       run: (request: RangeRequest) => new Promise<RangeResponse>((resolve, reject) => {
         const answer = (made?: RangeResponse) => resolve(made ?? real.run(request));
         if (this.automatic) answer();
@@ -93,6 +95,52 @@ describe('the task manager', () => {
     expect(FakeWorker.all[0]!.asked.map(({request}) => 'prepare' in request)).toEqual([true, false, false]);
   });
 
+  it('sends the arrays of a task to each Worker once, and lets go of them afterwards', async () => {
+    const reading: Kernel = {
+      program: {...kernel(1).program, body: [{op: 'return', value: {op: 'read', array: 0, at: [{op: 'param', index: 0, type: 'num'}]}}]},
+      bindings: ['item'], arrays: ['u8']
+    };
+    const arrays = [{kind: 'u8' as const, numbers: Uint8Array.of(5, 6, 7), rows: 3, columns: 1}];
+    const {settled} = submit(manager({workers: 1, automatic: false}), {kernel: reading, input: {items: Float64Array.of(2, 0, 1)}, args: [], engine: 'auto', arrays});
+    await asked(0); FakeWorker.all[0]!.asked[0]!.answer();
+    await asked(0, 2); FakeWorker.all[0]!.asked[1]!.answer();
+    await asked(0, 3); FakeWorker.all[0]!.asked[2]!.answer();
+    expect(await settled).toMatchObject({state: 'done', values: Float64Array.of(7, 5, 6)});
+    expect(FakeWorker.all[0]!.asked.map(({request}) => 'arrays' in request)).toEqual([true, false, false]);
+    await vi.waitFor(() => expect(FakeWorker.all[0]!.forgotten).toEqual([1]));
+  });
+
+  it('gives a GPU more items at a time while it is quick, and fewer again when it is not', async () => {
+    const counts = () => FakeWorker.all[0]!.asked.map(({request: {range}}) => [range.start, range.count]);
+    const {settled} = submit(manager({automatic: false}), {kernel: kernel(1), input: {count: 1_000_000}, args: [], engine: 'webgpu'});
+    for (const [index, ms] of [1, 25, 100, 5000, 1, 1, 1, 1].entries()) {
+      await asked(0, index + 1);
+      const {request, answer} = FakeWorker.all[0]!.asked[index]!;
+      answer({values: new Float64Array(request.range.count), engine: 'webgpu', ms});
+    }
+    await settled;
+    expect(counts()).toEqual([[0, 16384], [16384, 65536], [81920, 131072], [212992, 65536], [278528, 16384], [294912, 65536], [360448, 262144], [622592, 377408]]);
+  });
+
+  it('never gives a GPU more at once than it can take', async () => {
+    const {settled} = submit(manager({automatic: false}), {kernel: kernel(1), input: {count: 3_000_000}, args: [], engine: 'webgpu'});
+    for (let index = 0; index < 6; index++) {
+      await asked(0, index + 1);
+      const {request, answer} = FakeWorker.all[0]!.asked[index]!;
+      answer({values: new Float64Array(request.range.count), engine: 'webgpu', ms: 1});
+    }
+    expect((await settled).state).toBe('done');
+    expect(FakeWorker.all[0]!.asked.map(({request}) => request.range.count)).toEqual([16384, 65536, 262144, 1048576, 1048576, 558784]);
+  });
+
+  it('tells a place that is not there from a wrong number', async () => {
+    const {settled} = submit(manager(), {
+      kernel: {program: {...kernel(1).program, body: [{op: 'return', value: {op: 'read', array: 0, at: [{op: 'param', index: 0, type: 'num'}]}}]}, bindings: ['item'], arrays: ['u8']},
+      input: {items: Float64Array.of(0, 1)}, args: [], engine: 'auto', arrays: [{kind: 'u8', numbers: Uint8Array.of(5), rows: 1, columns: 1}]
+    });
+    expect(await settled).toMatchObject({state: 'failed', error: {code: 'OUTSIDE', place: {item: 1}}});
+  });
+
   it('never calls back before submit returned, and handles no items', async () => {
     const {settled, outcomes} = submit(manager(), items());
     expect(outcomes).toEqual([]);
@@ -167,11 +215,11 @@ describe('the task manager', () => {
     const {settled} = submit(to, {kernel: kernel(1), input: {count: 20000}, args: [], engine: 'webgpu', timeoutMs: 5000});
     await asked(0, 2);
     time = 5000;
-    FakeWorker.all[0]!.asked[1]!.answer({values: new Float64Array(10000), engine: 'webgpu', ms: 1});
+    FakeWorker.all[0]!.asked[1]!.answer({values: new Float64Array(16384), engine: 'webgpu', ms: 1});
     await asked(0, 3);
     expect(FakeWorker.all[0]!.asked[2]!.request.limitMs).toBe(2000);
     const silent = submit(to, {...items(1), engine: 'webgpu', timeoutMs: 50});
-    FakeWorker.all[0]!.asked[2]!.answer({values: new Float64Array(10000), engine: 'webgpu', ms: 1});
+    FakeWorker.all[0]!.asked[2]!.answer({values: new Float64Array(3616), engine: 'webgpu', ms: 1});
     expect(await settled).toMatchObject({state: 'done'});
     await asked(0, 4);
     expect(await silent.settled).toMatchObject({error: {code: 'TIMEOUT'}});

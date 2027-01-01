@@ -1,9 +1,8 @@
 import { ComputeError } from './errors.js';
 import { isInteger } from './ir.js';
 import { fit } from './scratch-math.js';
-/** Numbers in one buffer, and in all of them together. */
-export const MAX_BUFFER = 1048576;
-export const MAX_BUFFERED = 16 * MAX_BUFFER;
+/** Numbers in one buffer. Up to here WebGPU can tell the places apart. TurboWarp-Arrays limits all arrays together. */
+export const MAX_BUFFER = 2 ** 24;
 const ARRAYS = { num: Float64Array, f32: Float32Array, i32: Int32Array, u32: Uint32Array, bool: Uint8Array };
 /**
  * Numbers kept by name, outside the lists of the project, so that many of them never become text. They are in the table
@@ -33,17 +32,19 @@ export class Buffers {
     set(name, type, numbers, shape) {
         if (numbers.length > MAX_BUFFER)
             throw new ComputeError('LIMIT', `${numbers.length} numbers are more than the ${MAX_BUFFER} a buffer can take.`);
-        let others = 0;
-        for (const [other, { length }] of this.all)
-            if (other !== name)
-                others += length;
-        if (others + numbers.length > MAX_BUFFERED) {
-            throw new ComputeError('LIMIT', `All buffers together can take ${MAX_BUFFERED} numbers. Delete some of them.`);
-        }
-        // The old numbers stay if there is no room for the new ones.
-        const ref = this.arrays.adopt(ARRAYS[type].from(numbers), { shape, keep: 'project' });
+        const made = new ARRAYS[type](numbers);
+        const old = this.all.get(name);
+        const before = old && this.arrays.read(old.ref);
+        // The old numbers do not count against the new ones, but they stay if there is no room even so.
         this.delete(name);
-        this.all.set(name, { type, ref, length: numbers.length });
+        try {
+            this.all.set(name, { type, ref: this.arrays.adopt(made, { shape, keep: 'project' }), length: made.length });
+        }
+        catch (error) {
+            if (before)
+                this.all.set(name, { ...old, ref: this.arrays.adopt(before.array, { shape: before.shape, keep: 'project' }) });
+            throw error;
+        }
     }
     /** A copy for the blocks of TurboWarp-Arrays and other extensions. It ends with the run, as all arrays of blocks do. */
     toArray(name, owner) {

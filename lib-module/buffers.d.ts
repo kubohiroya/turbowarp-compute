@@ -1,9 +1,8 @@
 import type { ArrayRef, ArraysPort, PlainArray, Shape } from '@kubohiroya/turbowarp-arrays/port';
 import { ComputeError } from './errors.js';
 import { type ValueType } from './ir.js';
-/** Numbers in one buffer, and in all of them together. */
-export declare const MAX_BUFFER = 1048576;
-export declare const MAX_BUFFERED: number;
+/** Numbers in one buffer. Up to here WebGPU can tell the places apart. TurboWarp-Arrays limits all arrays together. */
+export declare const MAX_BUFFER: number;
 export interface NumberBuffer {
     /** Undefined for a type that only TurboWarp-Arrays has, and for fractions from there, which may be infinite. */
     readonly type: ValueType | undefined;

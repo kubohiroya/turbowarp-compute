@@ -15,6 +15,9 @@ export type Arithmetic = 'add' | 'subtract' | 'multiply' | 'divide' | 'mod';
 export type BitOperation = 'and' | 'or' | 'xor' | 'left' | 'right';
 export type Comparison = 'lt' | 'gt' | 'equals';
 
+/** How the numbers of an array are stored. Whatever it is, a function reads them as `num`. */
+export type ArrayKind = 'f64' | 'f32' | 'i32' | 'u32' | 'i16' | 'u16' | 'i8' | 'u8';
+
 /** Where `type` can be left out, it is `num`. Both sides of an operation have the same type. */
 export type Expression =
   | {op: 'const'; value: number; type?: NumberType}
@@ -32,6 +35,9 @@ export type Expression =
   | {op: 'bits'; name: BitOperation; type: 'i32' | 'u32'; left: Expression; right: Expression}
   /** A value from outside the function that was read when the task started; always a number. */
   | {op: 'outer'; index: number}
+  /** One number of an array: by its place, by row and column, or also by channel for a picture. All count from 0. */
+  | {op: 'read'; array: number; at: readonly [Expression] | readonly [Expression, Expression]; channel?: number}
+  | {op: 'size'; array: number; what: 'length' | 'rows' | 'columns'}
   /** Stops the task unless the value (`num` or `f32`) is a finite number, and a whole one if asked. */
   | {op: 'checked'; whole: boolean; value: Expression}
   /** Calls one of `Program.functions`. */
@@ -77,7 +83,7 @@ export function typeOf(expression: Expression): ValueType {
   switch (expression.op) {
     case 'param': case 'local': case 'call': case 'convert': case 'bits': return expression.type;
     case 'true': case 'false': case 'lt': case 'gt': case 'equals': case 'and': case 'or': case 'not': return 'bool';
-    case 'outer': return 'num';
+    case 'outer': case 'read': case 'size': return 'num';
     case 'checked': return typeOf(expression.value);
     default: return expression.type ?? 'num';
   }

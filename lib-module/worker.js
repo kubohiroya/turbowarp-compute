@@ -1,13 +1,20 @@
 import { expose, transfer } from 'comlink';
-import { createGpuEngine, EngineError } from './engine-gpu.js';
+import { createGpuEngine, EngineError, releaseArrays } from './engine-gpu.js';
 import { createJsEngine } from './engine-js.js';
 import { createWasmEngine } from './engine-wasm.js';
 import { isHandwritten } from './ir.js';
 /** Plain functions, so tests can use them without a Worker. */
 export function createComputeWorker() {
     const ready = new Map();
+    const kept = new Map();
     return {
-        async run({ id, prepare, range, limitMs }) {
+        forget(task) {
+            const arrays = kept.get(task);
+            if (arrays)
+                releaseArrays(arrays);
+            kept.delete(task);
+        },
+        async run({ id, prepare, range, task, arrays, limitMs }) {
             let kernel = ready.get(id);
             if (!kernel) {
                 if (!prepare)
@@ -15,10 +22,13 @@ export function createComputeWorker() {
                 kernel = start(prepare.kernel, prepare.engine);
                 ready.set(id, kernel);
             }
+            if (task !== undefined && arrays)
+                kept.set(task, arrays);
+            const read = task === undefined ? undefined : kept.get(task);
             const before = performance.now();
             let result;
             try {
-                result = await kernel.run(range, limitMs);
+                result = await kernel.run(read ? { ...range, arrays: read } : range, limitMs);
             }
             catch (error) {
                 if (!(error instanceof EngineError))

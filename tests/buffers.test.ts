@@ -42,4 +42,7 @@ it('keeps the old numbers when there is no room for the new ones', () => {
   expect(() => buffers.set('b', 'num', [6, 7])).toThrow('All arrays together');
   expect(() => buffers.set('b', 'num', new Float64Array(MAX_BUFFER + 1))).toThrow('a buffer can take');
   expect([buffers.item('b', 0), buffers.length('b')]).toEqual([5, 1]);
+  // The new ones take the place of the old ones, so both need not fit at once.
+  buffers.set('b', 'num', [8]);
+  expect(buffers.item('b', 0)).toBe(8);
 });

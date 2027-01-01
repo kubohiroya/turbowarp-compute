@@ -10,7 +10,9 @@ struct compute_Span { start: u32, count: u32 }
 @group(0) @binding(2) var<storage, read> compute_items: array<u32>;
 @group(0) @binding(3) var<storage, read_write> compute_results: array<u32>;
 @group(0) @binding(4) var<storage, read_write> compute_fault: atomic<u32>;
+@group(0) @binding(5) var<storage, read> compute_data: array<u32>;
 var<private> compute_failed: bool;
+var<private> compute_outside: bool;
 fn compute_stop() { compute_failed = true; }
 `;
 /**
@@ -70,6 +72,30 @@ fn wave(x: f32, quarters: f32) -> f32 {
 }
 fn unit(x: f32) -> f32 { if (abs(ok(x)) > 1f) { compute_stop(); return 0f; } return x; }
 `;
+/** What follows the arguments and the variables in their buffer, for each array. `start` counts words of 32 bits. */
+const ARRAY_WORDS = ['start', 'length', 'rows', 'columns'];
+/** One number out of its word. Short ones are packed, so that a picture takes no more room than it does outside. */
+const UNPACK = {
+    f64: (word) => `bitcast<f32>(${word(0)})`, f32: (word) => `bitcast<f32>(${word(0)})`,
+    i32: (word) => `f32(bitcast<i32>(${word(0)}))`, u32: (word) => `f32(${word(0)})`,
+    i16: (word) => `f32(extractBits(bitcast<i32>(${word(1)}), (at & 1u) * 16u, 16u))`, u16: (word) => `f32(extractBits(${word(1)}, (at & 1u) * 16u, 16u))`,
+    i8: (word) => `f32(extractBits(bitcast<i32>(${word(2)}), (at & 3u) * 8u, 8u))`, u8: (word) => `f32(extractBits(${word(2)}, (at & 3u) * 8u, 8u))`
+};
+function arrayHelpers(arrays, firstWord) {
+    if (!arrays.length)
+        return '';
+    return `
+fn place(x: f32, size: u32) -> u32 {
+  if ((bitcast<u32>(x) & 0x7f800000u) == 0x7f800000u || x < 0f || x >= f32(size) || floor(x) != x) {
+    if (!compute_failed) { compute_outside = true; }
+    compute_stop();
+    return 0u;
+  }
+  return u32(x);
+}
+${arrays.map((kind, array) => `${ARRAY_WORDS.map((name, index) => `fn ${name}${array}() -> u32 { return compute_args[${firstWord + array * ARRAY_WORDS.length + index}]; }`).join('\n')}
+fn read${array}(at: u32) -> f32 { return ${UNPACK[kind]((shift) => `compute_data[start${array}() + (at >> ${shift}u)]`)}; }`).join('\n')}`;
+}
 const MATH = {
     abs: (x) => `abs(${x})`,
     floor: (x) => `floor(ok(${x}))`,
@@ -95,7 +121,7 @@ const GIVE_UP = 'if (compute_failed) { break; }';
 const wgslType = (type) => WGSL_TYPES[type];
 const zero = (type) => `${wgslType(type)}()`;
 /** Turns a program into a compute shader that works out one item in each invocation. */
-export function compileWgsl({ program, bindings }) {
+export function compileWgsl({ program, bindings, arrays = [] }) {
     const passed = bindings.map((binding, index) => {
         const type = program.params[index].type;
         if (binding === 'index')
@@ -105,7 +131,7 @@ export function compileWgsl({ program, bindings }) {
     });
     const argCount = bindings.filter((binding) => typeof binding === 'object').length;
     // A handwritten source comes first, so that its lines keep their numbers.
-    return `${isHandwritten(program) ? writtenText(program) : `${HELPERS}
+    return `${isHandwritten(program) ? writtenText(program) : `${HELPERS}${arrayHelpers(arrays, argCount + program.outer)}
 ${program.functions.map((body, index) => functionText(`f${index}`, body, argCount)).join('\n')}
 ${functionText('kernel', program, argCount)}`}
 ${FRAME}
@@ -115,7 +141,7 @@ fn compute_main(@builtin(global_invocation_id) id: vec3<u32>) {
   let result = kernel(${passed.join(', ')});
   let bits = ${program.result === 'bool' ? 'u32(result)' : 'bitcast<u32>(result)'};
   compute_results[id.x] = bits;${wgslType(program.result) === 'f32' ? '\n  if ((bits & 0x7f800000u) == 0x7f800000u) { compute_stop(); }' : ''}
-  if (compute_failed) { atomicMin(&compute_fault, id.x); }
+  if (compute_failed) { atomicMin(&compute_fault, id.x * 2u + select(1u, 0u, compute_outside)); }
 }
 `;
 }
@@ -142,6 +168,14 @@ function functionText(name, { params, locals, result, body }, argCount) {
             case 'param': return `p${node.index}`;
             case 'local': return `v${node.index}`;
             case 'outer': return `bitcast<f32>(compute_args[${argCount + node.index}])`;
+            case 'size': return `f32(${node.what}${node.array}())`;
+            case 'read': {
+                const { array, at: [first, second], channel } = node;
+                if (!second)
+                    return `read${array}(place(${expression(first)}, length${array}()))`;
+                const at = `place(${expression(first)}, rows${array}()) * columns${array}() + place(${expression(second)}, columns${array}())`;
+                return `read${array}(${channel === undefined ? at : `(${at}) * 4u + ${channel}u`})`;
+            }
             case 'number': return `${wgslType(typeOf(node))}(${expression(node.value)})`;
             case 'convert': return convert(node.value, node.type);
             case 'bits': return bits(node);

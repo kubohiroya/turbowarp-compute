@@ -24,6 +24,11 @@ export const NUMBER_TYPES = {i32: 'i32', u32: 'u32', f32: 'f32', f64: 'num'} as 
 const FORMATS: Readonly<Record<string, Readonly<Record<string, keyof typeof NUMBER_TYPES>>>> = {
   integer: {int32: 'i32', uint32: 'u32'}, number: {float: 'f32', double: 'f64'}
 };
+const BUFFER = {item: `${extensionConfig.id}_bufferItem`, length: `${extensionConfig.id}_bufferLength`} as const;
+/** The blocks of TurboWarp-Arrays that read. */
+const ARRAY = {item: 'kubohiroyaarrays_item', at: 'kubohiroyaarrays_at', pixel: 'kubohiroyaarrays_pixel', info: 'kubohiroyaarrays_info'} as const;
+const SIZES = {length: 0, rows: 0, columns: 0} as const;
+const CHANNELS = {red: 0, green: 1, blue: 2, opacity: 3} as const;
 const MAX_BLOCKS = 5000;
 const MAX_DEPTH = 200;
 // Text such as `0x10` or ` 5 ` is also a number to Scratch, but is more likely a mistake.
@@ -44,10 +49,21 @@ export interface OuterVariable {
   name: string;
 }
 
+/** An array that is read when a task starts: what a variable refers to then, or a buffer. */
+export interface ArraySource {
+  name: string;
+  variable?: OuterVariable;
+  /** Some block asks for rows and columns, or for a picture. */
+  table: boolean;
+  picture: boolean;
+}
+
 export interface Lowered {
   program: Program;
   /** The variables behind `outer`, in that order. */
   outer: readonly OuterVariable[];
+  /** The arrays behind `read` and `size`, in that order. */
+  arrays: readonly ArraySource[];
 }
 
 interface Stack {
@@ -102,9 +118,9 @@ export function ruleOf(source: Pick<FunctionSource, 'parameters'>, name: string)
 
 /** Turns the script of a function into a program, or throws a ComputeError that names the block in the way. */
 export function lowerFunction(source: FunctionSource, project: Project): Lowered {
-  const shared: Shared = {project, functions: [], known: new Map(), outer: [], double: false, count: 0};
+  const shared: Shared = {project, functions: [], known: new Map(), outer: [], arrays: [], double: false, count: 0};
   const body = new Lowering(source, shared).run();
-  return {program: {version: 2, ...body, functions: shared.functions, outer: shared.outer.length, ...(shared.double ? {double: true} : {})}, outer: shared.outer};
+  return {program: {version: 2, ...body, functions: shared.functions, outer: shared.outer.length, ...(shared.double ? {double: true} : {})}, outer: shared.outer, arrays: shared.arrays};
 }
 
 /** What the function and those it calls have in common. */
@@ -114,6 +130,7 @@ interface Shared {
   /** Functions by their hat; `converting` while their own blocks are being read. */
   readonly known: Map<string, number | 'converting'>;
   readonly outer: OuterVariable[];
+  readonly arrays: ArraySource[];
   double: boolean;
   count: number;
 }
@@ -266,6 +283,19 @@ class Lowering {
       case 'operator_and': return {op: 'and', left: bool('OPERAND1'), right: bool('OPERAND2')};
       case 'operator_or': return {op: 'or', left: bool('OPERAND1'), right: bool('OPERAND2')};
       case 'operator_not': return {op: 'not', value: bool('OPERAND')};
+      case ARRAY.item: return {op: 'read', array: this.array(block, 'ARRAY'), at: [into(number('INDEX'), 'num')]};
+      case ARRAY.at: return {op: 'read', array: this.array(block, 'ARRAY', 'table'), at: [into(number('ROW'), 'num'), into(number('COLUMN'), 'num')]};
+      case ARRAY.pixel: return {
+        op: 'read', array: this.array(block, 'PICTURE', 'picture'), at: [into(number('Y'), 'num'), into(number('X'), 'num')],
+        channel: CHANNELS[this.choice(block, 'CHANNEL', CHANNELS)]
+      };
+      case ARRAY.info: {
+        const info = String(block.fields?.INFO?.value);
+        if (!Object.hasOwn(SIZES, info)) this.fail(block, `Only the length, rows and columns can be computed with, not ${info}`, '計算に使えるのは、長さ・行数・列数だけです');
+        return {op: 'size', array: this.array(block, 'ARRAY'), what: info as keyof typeof SIZES};
+      }
+      case BUFFER.item: return {op: 'read', array: this.buffer(block), at: [into(number('INDEX'), 'num')]};
+      case BUFFER.length: return {op: 'size', array: this.buffer(block), what: 'length'};
       case CONVERT: {
         const name = this.choice(block, 'TYPE', NUMBER_TYPES);
         if (name === 'f64') this.shared.double = true;
@@ -329,6 +359,28 @@ class Lowering {
     return into(value, type);
   }
 
+  /** The array has to be in a variable, as its value at the start can be read before the task. */
+  private array(block: SavedBlock, input: string, shape?: 'table' | 'picture'): number {
+    const inside = this.blocks[block.inputs?.[input]?.block ?? ''];
+    const {id, value} = inside?.opcode === 'data_variable' ? inside.fields?.VARIABLE ?? {} : {};
+    if (typeof id !== 'string') this.fail(block, 'The array must be given as a variable', '配列データは、変数に入れてから、その変数をここに入れてください');
+    const {targetId} = this.source;
+    return this.reading({name: String(value), variable: {targetId, id, name: String(value)}}, shape);
+  }
+
+  private buffer(block: SavedBlock): number {
+    return this.reading({name: this.literal(block, 'BUFFER', 'The buffer', 'バッファーの名前')});
+  }
+
+  private reading(wanted: Pick<ArraySource, 'name' | 'variable'>, shape?: 'table' | 'picture'): number {
+    const {arrays} = this.shared;
+    const found = arrays.findIndex(({name, variable}) => (wanted.variable
+      ? variable?.id === wanted.variable.id && variable.targetId === wanted.variable.targetId : !variable && name === wanted.name));
+    const index = found >= 0 ? found : arrays.push({...wanted, table: false, picture: false}) - 1;
+    if (shape) arrays[index]![shape] = true;
+    return index;
+  }
+
   private variable(block: SavedBlock): Expression {
     const {id, value} = block.fields?.VARIABLE ?? {};
     if (typeof id !== 'string') this.fail(block, 'The variable is missing', '変数がありません');
@@ -381,9 +433,9 @@ class Lowering {
     return value;
   }
 
-  private literal(block: SavedBlock, name: string): string {
+  private literal(block: SavedBlock, name: string, what = name, japanese = `${name} `): string {
     const text = this.blocks[block.inputs?.[name]?.block ?? ''];
-    if (text?.opcode !== 'text') this.fail(block, `${name} must be typed text`, `${name} には、ブロックではなく文字を直接入れてください`);
+    if (text?.opcode !== 'text') this.fail(block, `${what} must be typed text`, `${japanese}には、ブロックではなく文字を直接入れてください`);
     return String(text.fields?.TEXT?.value ?? '');
   }
 

@@ -1,7 +1,7 @@
 import {installArrays, type Shape} from '@kubohiroya/turbowarp-arrays/port';
 import {extensionConfig} from './config.js';
 import definitions from './block-definitions.json' with {type: 'json'};
-import {Buffers, MAX_BUFFER} from './buffers.js';
+import {Buffers, MAX_BUFFER, noBuffer} from './buffers.js';
 import {checkWat} from './engine-wasm.js';
 import {checkWgsl} from './engine-wgsl.js';
 import {CONVERSION_NOTES_PORT, noteText, readUses, type ConversionNote, type ConversionNotesPort} from './conversion-notes.js';
@@ -10,10 +10,11 @@ import {callFunction, CALL_BLOCKS_PORT, FUNCTION_CALLS_PORT, type FunctionCallsP
 import {bindArguments, MAX_ITEMS, readCount, readGiven, readItems, type GivenItems} from './input.js';
 import type {Handwritten, Program} from './ir.js';
 import {isJapanese, japaneseLabels, japaneseMenuTexts} from './japanese-labels.js';
-import {BIT_OPERATIONS, lowerFunction, NUMBER_TYPES, type Lowered, type OuterVariable} from './lower.js';
+import {BIT_OPERATIONS, lowerFunction, NUMBER_TYPES, type ArraySource, type Lowered, type OuterVariable} from './lower.js';
 import {DEFAULT_TIMEOUT_MS, TaskManager, type TaskHandle, type TaskOutcome, type TaskRequest} from './manager.js';
 import {makeWorker} from './make-worker.js';
 import type {BlockUtility, RuntimeLike, ScratchApi, TurboWarpExtension} from './runtime-api.js';
+import {checkGpuBytes, snapshot, type ReadArray} from './read-arrays.js';
 import {bitOperation, fit} from './scratch-math.js';
 import {handwritten} from './signature.js';
 import {checkSinglePrecision} from './single-precision.js';
@@ -374,31 +375,39 @@ export class ComputeExtension implements TurboWarpExtension {
     request: TaskRequest; program: Program | Handwritten; source: FunctionSource;
   } {
     const engine = readEngine(this.scratch.Cast.toString(args.ENGINE));
-    const {source, program, outer: variables} = this.programFor(args.FUNCTION, engine, targetId);
+    const {source, program, outer: variables, arrays: sources} = this.programFor(args.FUNCTION, engine, targetId);
     const {bindings, args: values, itemRule} = bindArguments(source, program.params, args.ARGS, 'count' in given);
     const outer = variables.map((variable) => this.read(variable));
     const input = readItems(given, itemRule, max);
     if (engine === 'webgpu') checkSinglePrecision(program, input, values, outer, bindings);
-    return {request: {kernel: {program, bindings}, input, args: values, outer, engine, timeoutMs: this.timeoutMs}, program, source};
+    const arrays = this.readArrays(sources, engine === 'webgpu');
+    if (engine === 'webgpu') checkGpuBytes(arrays);
+    const reading = arrays.length > 0;
+    return {
+      request: {
+        kernel: {program, bindings, ...(reading ? {arrays: arrays.map(({kind}) => kind)} : {})}, input, args: values, outer,
+        ...(reading ? {arrays} : {}), engine, timeoutMs: this.timeoutMs
+      }, program, source
+    };
   }
 
   /** What was written by hand for the engine comes before the blocks. */
   private programFor(name: unknown, engine: EngineChoice, targetId: string): {
-    source: FunctionSource; program: Program | Handwritten; outer: readonly OuterVariable[];
+    source: FunctionSource; program: Program | Handwritten; outer: readonly OuterVariable[]; arrays: readonly ArraySource[];
   } {
     const source = this.sourceOf(name, targetId);
     const language = engine === 'webgpu' ? 'wgsl' : 'wat';
     const written = engine === 'js' ? undefined : this.implementations.get(implementationKey(source, language));
     if (!written) return this.convert(name, targetId);
     if ('error' in written) throw written.error;
-    return {source, program: handwritten(source, language, written.source), outer: []};
+    return {source, program: handwritten(source, language, written.source), outer: [], arrays: []};
   }
 
   /** The outcome of a task that is done, in the buffer if there is one. */
   private keep(
     values: Float64Array, program: Program | Handwritten, source: FunctionSource, into: string | undefined, shape: Shape | undefined
   ): Settled {
-    const item = program.result !== 'bool' && source.returns?.type === 'integer' ? values.findIndex((value) => !Number.isInteger(value)) : -1;
+    const item = ['num', 'f32'].includes(program.result) && source.returns?.type === 'integer' ? firstFraction(values) : -1;
     if (item >= 0) {
       return {state: 'failed', error: describe(new ComputeError('NUMERIC', `Item ${item} (from 0) gives ${values[item]}, not a whole number.`, {item}))};
     }
@@ -475,6 +484,20 @@ export class ComputeExtension implements TurboWarpExtension {
     return number;
   }
 
+  /** The arrays as they are now. One that is read under two names is copied once. */
+  private readArrays(sources: readonly ArraySource[], gpu: boolean): ReadArray[] {
+    const copies = new Map<unknown, ReadArray>();
+    return sources.map((source) => {
+      const {name, variable} = source;
+      const value = variable && this.runtime?.getTargetById(variable.targetId)?.lookupVariableById(variable.id)?.value;
+      const found = variable ? this.buffers.given(value) : this.buffers.get(name);
+      if (!found) throw noBuffer(name);
+      const taken = snapshot(source, found, gpu, copies.get(found.numbers));
+      copies.set(found.numbers, taken);
+      return taken;
+    });
+  }
+
   private port(): FunctionCallsPort | undefined {
     return (this.runtime as unknown as Record<symbol, FunctionCallsPort | undefined> | undefined)?.[FUNCTION_CALLS_PORT];
   }
@@ -490,6 +513,12 @@ export class ComputeExtension implements TurboWarpExtension {
 type Settled = {state: 'done'; result: unknown[] | string} | {state: 'failed' | 'cancelled'; error: string};
 
 /** There is one result for each item. So a picture or a table stays one. */
+/** A loop, as `findIndex` takes several times as long for millions of numbers. */
+function firstFraction(values: Float64Array): number {
+  for (let index = 0; index < values.length; index++) if (!Number.isInteger(values[index])) return index;
+  return -1;
+}
+
 const shapeOf = (given: GivenItems) => ('buffer' in given ? given.buffer.shape : undefined);
 
 /** Clones share the blocks of their sprite, and so what was written for them. */

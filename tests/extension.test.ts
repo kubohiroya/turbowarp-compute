@@ -10,6 +10,7 @@ import type {Kernel} from '../src/kernel.js';
 import {japaneseLabels} from '../src/japanese-labels.js';
 import type {TaskCallbacks, TaskManager, TaskOutcome, TaskRequest} from '../src/manager.js';
 import type {ScratchApi} from '../src/runtime-api.js';
+import {bufferItem, item, sizeOf} from './array-programs.js';
 import {arg, call, CALL_OPCODE, give, into, op, port, save, source, variable} from './helpers.js';
 
 const util = {target: {id: 'cat'}};
@@ -31,13 +32,13 @@ function finish(index = submitted.length - 1, failure?: ComputeError): void {
   const entry = submitted[index]!;
   if (entry.settled) return;
   entry.settled = true;
-  const {request: {kernel, input, args, outer = []}, callbacks} = entry;
+  const {request: {kernel, input, args, outer = [], arrays}, callbacks} = entry;
   const stats = {totalMs: 1.234, workMs: 1, engine: 'wasm' as const};
   let outcome: TaskOutcome;
   if (failure) outcome = {state: failure.code === 'CANCELLED' ? 'cancelled' : 'failed', error: failure, stats};
   else {
     const count = 'items' in input ? input.items.length : input.count;
-    const result = createJsEngine(kernel as Kernel)({start: 0, count, args, outer, ...('items' in input ? {items: input.items} : {})});
+    const result = createJsEngine(kernel as Kernel)({start: 0, count, args, outer, ...(arrays ? {arrays} : {}), ...('items' in input ? {items: input.items} : {})});
     if (!('values' in result)) throw new Error('fault');
     outcome = {state: 'done', values: result.values, stats};
   }
@@ -230,7 +231,7 @@ describe('starting a task', () => {
     into('big', '[1,9]');
     finish();
     expect([item(0), item(1)]).toEqual([false, true]);
-    into('scale', 1048577, '{"by":2}');
+    into('scale', 16777217, '{"by":2}');
     expect(extension.lastError()).toContain('LIMIT');
     into('scale', extension.buffer({BUFFER: 'none'}), '{"by":2}');
     expect(extension.lastError()).toBe('INVALID_INPUT: There is no buffer none.');
@@ -270,7 +271,7 @@ describe('starting a task', () => {
     expect(into(text(new Float64Array([1, Infinity])))).toBe('INVALID_INPUT: Item 1 (from 0) must be a number.');
     expect(into(text(new Float32Array([0.5])), 'big')).toContain('must be a whole number');
     expect(into(text(new BigInt64Array(1)))).toBe('INVALID_INPUT: Integers of 64 bits cannot be computed with.');
-    expect(into(text(new Uint8Array(1048577)))).toMatch(/^LIMIT: 1048577 items/);
+    expect(into(text(new Uint8Array(16777217)))).toMatch(/^LIMIT: 16777217 items/);
     const lent = text(new Uint8Array(1));
     arrays.lend(arrays.parse(lent));
     expect([into(lent), into('{"$array":"gone"}')]).toEqual([expect.stringMatching(/^LENT: /), expect.stringMatching(/^NOT_FOUND: /)]);
@@ -363,6 +364,45 @@ describe('starting a task', () => {
     start('half', '[2,3]');
     finish();
     expect(calls[0]!.args).toMatchObject({result: [], error: 'NUMERIC: Item 1 (from 0) gives 1.5, not a whole number.'});
+  });
+});
+
+describe('a function that reads arrays', () => {
+  const array = (numbers: Uint8Array<ArrayBuffer> | Float64Array<ArrayBuffer>, shape?: number[]) => JSON.stringify(installArrays(runtime).adopt(numbers, {shape}));
+  beforeEach(() => {
+    define(source({i: 'number'}, 'near'), give(op('add', item('photo', arg('i')), call('next', {i: arg('i')}))));
+    define(source({i: 'number'}, 'next'), give(item('photo', op('mod', op('add', arg('i'), 1), sizeOf('photo', 'length')))));
+    define(source({i: 'number'}, 'kept'), give(bufferItem('levels', arg('i'))));
+  });
+  const begin = (callee: string, ENGINE = 'auto') =>
+    extension.startCount({FUNCTION: callee, COUNT: 3, ARGS: '{}', ENGINE, THEN: 'show'}, util);
+
+  it('gets what the variable refers to when the task starts, copied once', () => {
+    variables['photo-id'] = array(Uint8Array.of(1, 2, 3));
+    begin('near');
+    const [first, second] = submitted[0]!.request.arrays!;
+    expect(second).toBe(first);
+    installArrays(runtime).edit(JSON.parse(variables['photo-id'] as string)).array[0] = 9;
+    finish();
+    expect(calls[0]!.args).toMatchObject({result: [3, 5, 4], error: ''});
+  });
+
+  it('reads a buffer, also the one that the results go into', () => {
+    extension.setBuffer({BUFFER: 'levels', NUMBERS: '[4,5,6]', TYPE: 'f64'});
+    extension.startInto({FUNCTION: 'kept', ITEMS: '[2,1,0]', ARGS: '{}', ENGINE: 'auto', BUFFER: 'levels', THEN: 'show'}, util);
+    finish();
+    expect([0, 1, 2].map((INDEX) => extension.bufferItem({BUFFER: 'levels', INDEX}))).toEqual([6, 5, 4]);
+  });
+
+  it('says what is wrong before it starts', () => {
+    begin('near');
+    expect(extension.lastError()).toBe('INVALID_INPUT: The value is not an array.');
+    begin('kept');
+    expect(extension.lastError()).toBe('INVALID_INPUT: There is no buffer levels.');
+    variables['photo-id'] = array(Float64Array.of(2 ** 24 + 1));
+    begin('near', 'webgpu');
+    expect(extension.lastError()).toContain('The array photo holds 16777217');
+    expect(submitted).toHaveLength(0);
   });
 });
 

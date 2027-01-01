@@ -18,7 +18,9 @@ export function typeOf(expression) {
         case 'and':
         case 'or':
         case 'not': return 'bool';
-        case 'outer': return 'num';
+        case 'outer':
+        case 'read':
+        case 'size': return 'num';
         case 'checked': return typeOf(expression.value);
         default: return expression.type ?? 'num';
     }

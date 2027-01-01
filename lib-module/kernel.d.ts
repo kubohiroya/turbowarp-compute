@@ -1,4 +1,5 @@
-import type { Handwritten, Program } from './ir.js';
+import type { ArrayKind, Handwritten, Program } from './ir.js';
+import type { ReadArray } from './read-arrays.js';
 /** Where each parameter of a program gets its value: the item, its number, or the arguments of the task. */
 export type Binding = 'item' | 'index' | {
     readonly arg: number;
@@ -7,6 +8,8 @@ export type Binding = 'item' | 'index' | {
 export interface Kernel<P extends Program | Handwritten = Program> {
     readonly program: P;
     readonly bindings: readonly Binding[];
+    /** The arrays that the program reads. Their sizes can differ from task to task, but not how they are stored. */
+    readonly arrays?: readonly ArrayKind[];
 }
 export type AnyKernel = Kernel<Program | Handwritten>;
 export interface Range {
@@ -19,12 +22,15 @@ export interface Range {
     args: readonly number[];
     /** Values from outside the function, read when the task started. */
     outer: readonly number[];
+    /** The same object for all ranges of a task, so that an engine prepares it only once. */
+    arrays?: readonly ReadArray[];
 }
-/** Results of a range, or the item that stopped it, because a number that cannot be used came up. */
+/** Results of a range, or the item that stopped it, because a number that cannot be used came up or an array has no such place. */
 export type RangeResult = {
     values: Float64Array<ArrayBuffer>;
 } | {
     fault: number;
+    outside?: true;
 };
 export type RunRange = (range: Range) => RangeResult;
 /** Gives up by itself after `limitMs`, if there is one. */

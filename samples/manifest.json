@@ -37,6 +37,22 @@
         }
       ],
       "instructions": "Choose width, height and limit with the sliders or the space key. The green flag starts the same picture on the three engines at once; the 1 key runs them one after another."
+    },
+    {
+      "name": "photo-blur",
+      "title": "Blur a photo in Workers",
+      "extensions": {
+        "kubohiroyaarrays": "https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-arrays@0.1.1/dist/turbowarp-arrays.js",
+        "kubohiroyanamedfunctions": "https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-named-functions@0.31.0/dist/turbowarp-named-functions.js",
+        "lmsTempVars2": "https://extensions.turbowarp.org/Lily/TempVariables2.js"
+      },
+      "checks": [
+        {
+          "variable": "engine",
+          "equals": "wasm"
+        }
+      ],
+      "instructions": "The green flag blurs the photo: every number of the result is the average of the pixels around it. The slider says how far around."
     }
   ]
 }

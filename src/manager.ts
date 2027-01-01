@@ -1,6 +1,7 @@
 import {releaseProxy, wrap, type Remote} from 'comlink';
 import {ComputeError} from './errors.js';
 import type {AnyKernel} from './kernel.js';
+import type {ReadArray} from './read-arrays.js';
 import type {ComputeWorker, EngineChoice, EngineName, RangeResponse} from './worker.js';
 
 export interface TaskRequest {
@@ -10,6 +11,8 @@ export interface TaskRequest {
   args: readonly number[];
   /** Values of the variables that the kernel reads. */
   outer?: readonly number[];
+  /** The arrays that the kernel reads. Do not change them afterwards. */
+  arrays?: readonly ReadArray[];
   engine: EngineChoice;
   /** Counted from when the first range starts. 0 is no limit. Default 30 seconds. */
   timeoutMs?: number;
@@ -59,8 +62,13 @@ const GRACE_MS = 1_000;
 const MAX_TIMEOUT_MS = 2 ** 31 - 1 - GRACE_MS;
 /** Ranges for each Worker: enough to even out items of different cost. */
 const RANGES_PER_WORKER = 4;
-/** Few enough that one submission to a GPU, which cannot be stopped, is short. */
+/** Work that a GPU has begun cannot be stopped. So a task begins with few items, and takes more while they are quick. */
 export const GPU_RANGE = 16_384;
+/** How long one submission should take, and how much larger the next one may be: later items can cost more. */
+const GPU_TARGET_MS = 50;
+const GPU_GROWTH = 4;
+/** More in one submission is hardly faster, and a GPU takes at most 65,535 groups of 64 at once. */
+const GPU_LARGEST = 1_048_576;
 /** A Worker keeps every kernel it was sent. It is replaced after this many. */
 const MAX_KERNELS = 64;
 
@@ -76,6 +84,8 @@ interface Task {
   values: Float64Array<ArrayBuffer>;
   /** Ranges that no Worker took yet. */
   waiting: {start: number; count: number}[];
+  /** How many items the next range takes at most. */
+  size: number;
   done: number;
   submitted: number;
   workMs: number;
@@ -91,6 +101,8 @@ interface Slot {
   api: Remote<ComputeWorker>;
   kernels: Set<string>;
   task: Task | undefined;
+  /** Tasks whose arrays it has. */
+  arrays: Set<number>;
   /** It answered at least once, so Workers can run here. */
   proven: boolean;
   idle: ReturnType<typeof setTimeout> | undefined;
@@ -131,7 +143,8 @@ export class TaskManager {
     const lane = request.engine === 'webgpu' ? 'gpu' : 'cpu';
     const task: Task = {
       id: this.nextId++, request, lane, kernelId: this.kernelId(request), callbacks, total,
-      values: new Float64Array(total), waiting: ranges(total, lane === 'gpu' ? Math.ceil(total / GPU_RANGE) : this.size.cpu * RANGES_PER_WORKER),
+      values: new Float64Array(total), waiting: ranges(total, lane === 'gpu' ? 1 : this.size.cpu * RANGES_PER_WORKER),
+      size: lane === 'gpu' ? GPU_RANGE : Infinity,
       done: 0, submitted: this.now(), workMs: 0, engine: undefined, started: undefined, timer: undefined
     };
     this.tasks.set(task.id, task);
@@ -191,14 +204,14 @@ export class TaskManager {
       // Among tasks that hold as many, the next free Worker looks at another one first.
       this.tasks.delete(task.id);
       this.tasks.set(task.id, task);
-      void this.run(slot, task, task.waiting.shift()!);
+      void this.run(slot, task, take(task));
     }
   }
 
   private start(lane: Lane): Slot {
     const worker = this.options.createWorker();
     const slot: Slot = {
-      lane, worker, api: wrap<ComputeWorker>(worker), kernels: new Set(), task: undefined, proven: false, idle: undefined, fail: undefined
+      lane, worker, api: wrap<ComputeWorker>(worker), kernels: new Set(), arrays: new Set(), task: undefined, proven: false, idle: undefined, fail: undefined
     };
     const lost = (event: Event) => {
       const detail = (event as ErrorEvent).message;
@@ -215,7 +228,7 @@ export class TaskManager {
   private async run(slot: Slot, task: Task, {start, count}: {start: number; count: number}): Promise<void> {
     clearTimeout(slot.idle);
     slot.task = task;
-    const {kernel, engine, input, args, outer = []} = task.request;
+    const {kernel, engine, input, args, outer = [], arrays} = task.request;
     const limit = limitOf(task);
     if (task.started === undefined) {
       task.started = this.now();
@@ -226,9 +239,12 @@ export class TaskManager {
       const failed = new Promise<never>((_, reject) => { slot.fail = reject; });
       const known = slot.kernels.has(task.kernelId);
       slot.kernels.add(task.kernelId);
+      const sent = slot.arrays.has(task.id);
+      if (arrays) slot.arrays.add(task.id);
       const response = await Promise.race([failed, slot.api.run({
         id: task.kernelId,
         ...(known ? {} : {prepare: {kernel, engine}}),
+        ...(arrays ? {task: task.id, ...(sent ? {} : {arrays})} : {}),
         ...(limit && task.lane === 'gpu' ? {limitMs: Math.max(1, limit - (this.now() - task.started))} : {}),
         range: {start, count, args, outer, ...('items' in input ? {items: input.items.slice(start, start + count)} : {})}
       }) as Promise<RangeResponse>]);
@@ -254,12 +270,14 @@ export class TaskManager {
       return;
     }
     if ('fault' in response) {
-      this.settle(task, new ComputeError('NUMERIC',
+      this.settle(task, response.outside ? new ComputeError('OUTSIDE',
+        `Item ${response.fault} (from 0) reads a place that an array does not have.`, {item: response.fault}) : new ComputeError('NUMERIC',
         `Item ${response.fault} (from 0) gives a value that is not a finite number, or compares one.`, {item: response.fault}));
       return;
     }
     task.values.set(response.values, start);
     task.done += response.values.length;
+    if (task.lane === 'gpu') task.size = nextSize(response.values.length, response.ms);
     guard(() => task.callbacks.onProgress?.(task.done, task.total));
     if (task.done === task.total) this.settle(task);
   }
@@ -269,6 +287,10 @@ export class TaskManager {
     clearTimeout(task.timer);
     task.waiting = [];
     for (const slot of [...this.slots]) if (slot.task === task) this.end(slot, error ?? new Error('Settled'));
+    for (const slot of this.slots) {
+      // A Worker that ends in the meantime has nothing left to forget.
+      if (slot.arrays.delete(task.id)) slot.api.forget(task.id).catch(() => {});
+    }
     const stats: TaskStats = {
       totalMs: this.now() - task.submitted, workMs: task.workMs, ...(task.engine ? {engine: task.engine} : {})
     };
@@ -297,6 +319,18 @@ export class TaskManager {
 
 const limitOf = ({request: {timeoutMs = DEFAULT_TIMEOUT_MS}}: Task): number => Math.min(timeoutMs, MAX_TIMEOUT_MS);
 const timeout = (ms: number) => new ComputeError('TIMEOUT', `The task did not finish within ${ms / 1000} seconds.`);
+
+/** Takes the next range, and leaves what is too much for now. */
+function take({waiting, size}: Task): {start: number; count: number} {
+  const {start, count} = waiting.shift()!;
+  if (count > size) waiting.unshift({start: start + size, count: count - size});
+  return {start, count: Math.min(count, size)};
+}
+
+/** From what the last range took. Much shorter ones would only add trips to the GPU. */
+function nextSize(count: number, ms: number): number {
+  return Math.min(GPU_LARGEST, Math.max(GPU_RANGE, Math.floor(count * Math.min(GPU_GROWTH, GPU_TARGET_MS / Math.max(ms, 0.1)))));
+}
 
 function ranges(total: number, parts: number): {start: number; count: number}[] {
   const count = Math.min(total, parts);

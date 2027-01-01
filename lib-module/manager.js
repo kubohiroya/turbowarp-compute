@@ -7,8 +7,13 @@ const GRACE_MS = 1000;
 const MAX_TIMEOUT_MS = 2 ** 31 - 1 - GRACE_MS;
 /** Ranges for each Worker: enough to even out items of different cost. */
 const RANGES_PER_WORKER = 4;
-/** Few enough that one submission to a GPU, which cannot be stopped, is short. */
+/** Work that a GPU has begun cannot be stopped. So a task begins with few items, and takes more while they are quick. */
 export const GPU_RANGE = 16384;
+/** How long one submission should take, and how much larger the next one may be: later items can cost more. */
+const GPU_TARGET_MS = 50;
+const GPU_GROWTH = 4;
+/** More in one submission is hardly faster, and a GPU takes at most 65,535 groups of 64 at once. */
+const GPU_LARGEST = 1048576;
 /** A Worker keeps every kernel it was sent. It is replaced after this many. */
 const MAX_KERNELS = 64;
 /**
@@ -40,7 +45,8 @@ export class TaskManager {
         const lane = request.engine === 'webgpu' ? 'gpu' : 'cpu';
         const task = {
             id: this.nextId++, request, lane, kernelId: this.kernelId(request), callbacks, total,
-            values: new Float64Array(total), waiting: ranges(total, lane === 'gpu' ? Math.ceil(total / GPU_RANGE) : this.size.cpu * RANGES_PER_WORKER),
+            values: new Float64Array(total), waiting: ranges(total, lane === 'gpu' ? 1 : this.size.cpu * RANGES_PER_WORKER),
+            size: lane === 'gpu' ? GPU_RANGE : Infinity,
             done: 0, submitted: this.now(), workMs: 0, engine: undefined, started: undefined, timer: undefined
         };
         this.tasks.set(task.id, task);
@@ -103,13 +109,13 @@ export class TaskManager {
             // Among tasks that hold as many, the next free Worker looks at another one first.
             this.tasks.delete(task.id);
             this.tasks.set(task.id, task);
-            void this.run(slot, task, task.waiting.shift());
+            void this.run(slot, task, take(task));
         }
     }
     start(lane) {
         const worker = this.options.createWorker();
         const slot = {
-            lane, worker, api: wrap(worker), kernels: new Set(), task: undefined, proven: false, idle: undefined, fail: undefined
+            lane, worker, api: wrap(worker), kernels: new Set(), arrays: new Set(), task: undefined, proven: false, idle: undefined, fail: undefined
         };
         const lost = (event) => {
             const detail = event.message;
@@ -125,7 +131,7 @@ export class TaskManager {
     async run(slot, task, { start, count }) {
         clearTimeout(slot.idle);
         slot.task = task;
-        const { kernel, engine, input, args, outer = [] } = task.request;
+        const { kernel, engine, input, args, outer = [], arrays } = task.request;
         const limit = limitOf(task);
         if (task.started === undefined) {
             task.started = this.now();
@@ -137,9 +143,13 @@ export class TaskManager {
             const failed = new Promise((_, reject) => { slot.fail = reject; });
             const known = slot.kernels.has(task.kernelId);
             slot.kernels.add(task.kernelId);
+            const sent = slot.arrays.has(task.id);
+            if (arrays)
+                slot.arrays.add(task.id);
             const response = await Promise.race([failed, slot.api.run({
                     id: task.kernelId,
                     ...(known ? {} : { prepare: { kernel, engine } }),
+                    ...(arrays ? { task: task.id, ...(sent ? {} : { arrays }) } : {}),
                     ...(limit && task.lane === 'gpu' ? { limitMs: Math.max(1, limit - (this.now() - task.started)) } : {}),
                     range: { start, count, args, outer, ...('items' in input ? { items: input.items.slice(start, start + count) } : {}) }
                 })]);
@@ -167,11 +177,13 @@ export class TaskManager {
             return;
         }
         if ('fault' in response) {
-            this.settle(task, new ComputeError('NUMERIC', `Item ${response.fault} (from 0) gives a value that is not a finite number, or compares one.`, { item: response.fault }));
+            this.settle(task, response.outside ? new ComputeError('OUTSIDE', `Item ${response.fault} (from 0) reads a place that an array does not have.`, { item: response.fault }) : new ComputeError('NUMERIC', `Item ${response.fault} (from 0) gives a value that is not a finite number, or compares one.`, { item: response.fault }));
             return;
         }
         task.values.set(response.values, start);
         task.done += response.values.length;
+        if (task.lane === 'gpu')
+            task.size = nextSize(response.values.length, response.ms);
         guard(() => task.callbacks.onProgress?.(task.done, task.total));
         if (task.done === task.total)
             this.settle(task);
@@ -184,6 +196,11 @@ export class TaskManager {
         for (const slot of [...this.slots])
             if (slot.task === task)
                 this.end(slot, error ?? new Error('Settled'));
+        for (const slot of this.slots) {
+            // A Worker that ends in the meantime has nothing left to forget.
+            if (slot.arrays.delete(task.id))
+                slot.api.forget(task.id).catch(() => { });
+        }
         const stats = {
             totalMs: this.now() - task.submitted, workMs: task.workMs, ...(task.engine ? { engine: task.engine } : {})
         };
@@ -213,6 +230,17 @@ export class TaskManager {
 }
 const limitOf = ({ request: { timeoutMs = DEFAULT_TIMEOUT_MS } }) => Math.min(timeoutMs, MAX_TIMEOUT_MS);
 const timeout = (ms) => new ComputeError('TIMEOUT', `The task did not finish within ${ms / 1000} seconds.`);
+/** Takes the next range, and leaves what is too much for now. */
+function take({ waiting, size }) {
+    const { start, count } = waiting.shift();
+    if (count > size)
+        waiting.unshift({ start: start + size, count: count - size });
+    return { start, count: Math.min(count, size) };
+}
+/** From what the last range took. Much shorter ones would only add trips to the GPU. */
+function nextSize(count, ms) {
+    return Math.min(GPU_LARGEST, Math.max(GPU_RANGE, Math.floor(count * Math.min(GPU_GROWTH, GPU_TARGET_MS / Math.max(ms, 0.1)))));
+}
 function ranges(total, parts) {
     const count = Math.min(total, parts);
     const edge = (index) => Math.floor((index * total) / count);

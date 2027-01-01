@@ -1,9 +1,10 @@
 import {expose, transfer} from 'comlink';
 import type {ComputeErrorCode} from './errors.js';
-import {createGpuEngine, EngineError} from './engine-gpu.js';
+import {createGpuEngine, EngineError, releaseArrays} from './engine-gpu.js';
 import {createJsEngine} from './engine-js.js';
 import {createWasmEngine} from './engine-wasm.js';
 import {isHandwritten} from './ir.js';
+import type {ReadArray} from './read-arrays.js';
 import type {AnyKernel, Kernel, Range, RangeResult, RunRange, RunRangeLater} from './kernel.js';
 
 export type EngineName = 'js' | 'wasm' | 'webgpu';
@@ -14,7 +15,10 @@ export interface RangeRequest {
   id: string;
   /** Sent with the first range of a kernel; the Worker keeps it for the next ones. */
   prepare?: {kernel: AnyKernel; engine: EngineChoice};
-  range: Range;
+  range: Omit<Range, 'arrays'>;
+  /** For a program that reads arrays. They come with the first range of the task and stay until `forget`. */
+  task?: number;
+  arrays?: readonly ReadArray[];
   /** Time that is left for the task. Only WebGPU looks at it: the other engines keep the Worker too busy to. */
   limitMs?: number;
 }
@@ -26,18 +30,26 @@ interface Ready {engine: EngineName; run: RunRange | RunRangeLater}
 /** Plain functions, so tests can use them without a Worker. */
 export function createComputeWorker() {
   const ready = new Map<string, Ready>();
+  const kept = new Map<number, readonly ReadArray[]>();
   return {
-    async run({id, prepare, range, limitMs}: RangeRequest): Promise<RangeResponse> {
+    forget(task: number): void {
+      const arrays = kept.get(task);
+      if (arrays) releaseArrays(arrays);
+      kept.delete(task);
+    },
+    async run({id, prepare, range, task, arrays, limitMs}: RangeRequest): Promise<RangeResponse> {
       let kernel = ready.get(id);
       if (!kernel) {
         if (!prepare) throw new Error('The kernel was not sent.');
         kernel = start(prepare.kernel, prepare.engine);
         ready.set(id, kernel);
       }
+      if (task !== undefined && arrays) kept.set(task, arrays);
+      const read = task === undefined ? undefined : kept.get(task);
       const before = performance.now();
       let result;
       try {
-        result = await kernel.run(range, limitMs);
+        result = await kernel.run(read ? {...range, arrays: read} : range, limitMs);
       } catch (error) {
         if (!(error instanceof EngineError)) throw error;
         result = {failed: error.code, message: error.message};

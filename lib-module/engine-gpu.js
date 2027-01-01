@@ -1,5 +1,6 @@
 import { compileWgsl, WORKGROUP_SIZE } from './engine-wgsl.js';
 import { isHandwritten } from './ir.js';
+import { gpuWords, layOut } from './read-arrays.js';
 /** What keeps an engine from working at all. Plain classes, as the Worker sends only the two texts. */
 export class EngineError extends Error {
     constructor(code, message) {
@@ -66,7 +67,7 @@ export function createGpuEngine(kernel) {
 async function compile(device, code, ownLines) {
     // Written out, as the layout made from the code would leave out what a function does not read.
     const layout = device.createBindGroupLayout({
-        entries: ['uniform', 'read-only-storage', 'read-only-storage', 'storage', 'storage']
+        entries: ['uniform', 'read-only-storage', 'read-only-storage', 'storage', 'storage', 'read-only-storage']
             .map((type, binding) => ({ binding, visibility: GPUShaderStage.COMPUTE, buffer: { type } }))
     });
     const module = device.createShaderModule({ code });
@@ -103,7 +104,37 @@ async function within(limitMs, work) {
         clearTimeout(timer);
     }
 }
-async function run({ device, layout, pipeline }, kernel, { start, count, items, args, outer }) {
+/** The arrays of the tasks that are running. They stay on the GPU from the first range to the last. */
+const uploads = new Map();
+export function releaseArrays(arrays) {
+    uploads.get(arrays)?.buffer.destroy();
+    uploads.delete(arrays);
+}
+function upload(device, arrays) {
+    const found = uploads.get(arrays);
+    if (found?.device === device)
+        return found.buffer;
+    releaseArrays(arrays);
+    const { addresses, size: words } = layOut(arrays, gpuWords);
+    const buffer = device.createBuffer({ size: Math.max(4, words * 4), usage: GPUBufferUsage.STORAGE, mappedAtCreation: true });
+    const memory = buffer.getMappedRange();
+    arrays.forEach(({ kind, numbers }, index) => {
+        const at = addresses[index] * 4;
+        if (kind === 'f64')
+            new Float32Array(memory, at, numbers.length).set(numbers);
+        else
+            new Uint8Array(memory, at).set(new Uint8Array(numbers.buffer, numbers.byteOffset, numbers.byteLength));
+    });
+    buffer.unmap();
+    uploads.set(arrays, { device, buffer });
+    return buffer;
+}
+/** Where each array starts, and its sizes, as `engine-wgsl.ts` reads them after the arguments. */
+function places(arrays) {
+    const { addresses } = layOut(arrays, gpuWords);
+    return arrays.flatMap(({ numbers, rows, columns }, index) => [addresses[index], numbers.length, rows, columns]);
+}
+async function run({ device, layout, pipeline }, kernel, { start, count, items, args, outer, arrays = [] }) {
     const buffers = [];
     /** A buffer cannot be empty, so one that is not read gets a single number. */
     const buffer = (usage, content) => {
@@ -120,14 +151,14 @@ async function run({ device, layout, pipeline }, kernel, { start, count, items, 
         device.pushErrorScope('out-of-memory');
         const { program: { params, result }, bindings } = kernel;
         const itemType = params[bindings.indexOf('item')]?.type;
-        const values = !itemType ? new Uint32Array(0) : toBits(items ?? Array.from({ length: count }, (_, index) => start + index), () => itemType);
+        const values = !itemType ? new Uint32Array(0) : columnBits(items ?? numbersFrom(start, count), itemType);
         const argTypes = params.filter((_, index) => typeof bindings[index] === 'object').map(({ type }) => type);
         const results = buffer(STORAGE | COPY_SRC, count * 4);
         const fault = buffer(STORAGE | COPY_SRC, Uint32Array.of(NO_FAULT));
         const read = buffer(MAP_READ, FAULT_SIZE + count * 4);
         const bound = [
-            buffer(UNIFORM, Uint32Array.of(start, count)), buffer(STORAGE, toBits([...args, ...outer], (index) => argTypes[index] ?? 'num')),
-            buffer(STORAGE, values), results, fault
+            buffer(UNIFORM, Uint32Array.of(start, count)), buffer(STORAGE, toBits([...args, ...outer, ...places(arrays)], (index) => argTypes[index] ?? (index < args.length + outer.length ? 'num' : 'u32'))),
+            buffer(STORAGE, values), results, fault, arrays.length ? upload(device, arrays) : buffer(STORAGE, 4)
         ];
         const encoder = device.createCommandEncoder();
         const pass = encoder.beginComputePass();
@@ -150,8 +181,8 @@ async function run({ device, layout, pipeline }, kernel, { start, count, items, 
         const content = read.getMappedRange();
         const [first] = new Uint32Array(content, 0, 1);
         if (first !== NO_FAULT)
-            return { fault: start + first };
-        return { values: Float64Array.from(new VIEWS[result](content, FAULT_SIZE, count)) };
+            return { fault: start + (first >>> 1), ...(first % 2 ? {} : { outside: true }) };
+        return { values: new Float64Array(new VIEWS[result](content, FAULT_SIZE, count)) };
     }
     finally {
         for (const made of buffers)
@@ -160,6 +191,18 @@ async function run({ device, layout, pipeline }, kernel, { start, count, items, 
 }
 /** Every number travels as 32 bits, so that integers and fractions can share a buffer. */
 const VIEWS = { num: Float32Array, f32: Float32Array, i32: Int32Array, u32: Uint32Array, bool: Uint32Array };
+function numbersFrom(start, count) {
+    const numbers = new Float64Array(count);
+    for (let index = 0; index < count; index++)
+        numbers[index] = start + index;
+    return numbers;
+}
+/** The same as `toBits` for numbers of one type, which the browser converts all at once. */
+function columnBits(values, type) {
+    const bits = new Uint32Array(values.length);
+    new VIEWS[type](bits.buffer).set(values);
+    return bits;
+}
 function toBits(values, typeAt) {
     const bits = new Uint32Array(values.length);
     const views = { num: new Float32Array(bits.buffer), i32: new Int32Array(bits.buffer), u32: bits };
