@@ -1,4 +1,4 @@
-import type {Buffers, NumberBuffer} from './buffers.js';
+import {noBuffer, type Buffers, type NumberBuffer} from './buffers.js';
 import {ComputeError} from './errors.js';
 import type {FunctionSource} from './function-port.js';
 import {isInteger, type Signature, type ValueType} from './ir.js';
@@ -58,7 +58,7 @@ export function bindArguments(
   return {bindings, args, itemRule: ruled(free[0]!)};
 }
 
-/** What a block was given as its items: a list, a buffer, or how many there are when an item is its own number. */
+/** What a block was given as its items: a list, a buffer or another array, or how many there are when an item is its own number. */
 export type GivenItems = {list: unknown[]} | {buffer: NumberBuffer} | {count: number};
 
 export function readGiven(value: unknown, buffers: Buffers): GivenItems {
@@ -68,10 +68,11 @@ export function readGiven(value: unknown, buffers: Buffers): GivenItems {
     return {list: given};
   }
   if (typeof given === 'number') return readCount(given);
+  if (typeof (given as {$array?: unknown} | null)?.$array === 'string') return {buffer: buffers.given(given)};
   const name = (given as {$buffer?: unknown} | null)?.$buffer;
   if (typeof name !== 'string') throw invalid('The items must be a JSON array or a buffer.');
   const buffer = buffers.get(name);
-  if (!buffer) throw invalid(`There is no buffer ${name}.`);
+  if (!buffer) throw noBuffer(name);
   return {buffer};
 }
 
@@ -91,7 +92,7 @@ export function readItems(given: GivenItems, rule: ItemRule, max: number): TaskI
   const {type, numbers} = given.buffer;
   limit(numbers.length, max);
   if (type === rule.type && (rule.rule !== 'integer' || type !== 'num')) return {items: Float64Array.from(numbers)};
-  return {items: Float64Array.from(numbers, (item, index) => toNumber(type === 'bool' ? item === 1 : item, rule, what(index), index))};
+  return {items: Float64Array.from<number>(numbers, (item, index) => toNumber(type === 'bool' ? item === 1 : item, rule, what(index), index))};
 }
 
 function limit(count: number, max: number): void {

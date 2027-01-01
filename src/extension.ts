@@ -1,3 +1,4 @@
+import {installArrays, type Shape} from '@kubohiroya/turbowarp-arrays/port';
 import {extensionConfig} from './config.js';
 import definitions from './block-definitions.json' with {type: 'json'};
 import {Buffers, MAX_BUFFER} from './buffers.js';
@@ -62,7 +63,7 @@ export class ComputeExtension implements TurboWarpExtension {
   private readonly runtime: RuntimeLike | undefined;
   private readonly manager: TaskManager;
   private readonly tasks = new Map<number, TaskRecord>();
-  private readonly buffers = new Buffers();
+  private readonly buffers: Buffers;
   /** By the hat of the function and the language. */
   private readonly implementations = new Map<string, Implementation>();
   private timeoutMs = DEFAULT_TIMEOUT_MS;
@@ -72,6 +73,7 @@ export class ComputeExtension implements TurboWarpExtension {
   public constructor(private readonly scratch: ScratchApi, manager?: TaskManager) {
     this.manager = manager ?? new TaskManager({createWorker: makeWorker});
     this.runtime = scratch.vm?.runtime;
+    this.buffers = new Buffers(installArrays(this.runtime ?? {}));
     if (this.runtime) {
       const notes: ConversionNotesPort = {notes: (targetId, locale) => this.conversionNotes(targetId, locale)};
       (this.runtime as unknown as Record<symbol, unknown>)[CONVERSION_NOTES_PORT] = notes;
@@ -243,8 +245,9 @@ export class ComputeExtension implements TurboWarpExtension {
   public setBuffer({BUFFER, NUMBERS, TYPE}: Into & {NUMBERS: unknown; TYPE: unknown}): void {
     this.attempt(() => {
       const type = NUMBER_TYPES[this.scratch.Cast.toString(TYPE) as keyof typeof NUMBER_TYPES] ?? 'num';
-      const input = readItems(this.itemsOf({ITEMS: NUMBERS}), {rule: 'number', type}, MAX_BUFFER);
-      if ('items' in input) this.buffers.set(this.scratch.Cast.toString(BUFFER), type, input.items);
+      const given = this.itemsOf({ITEMS: NUMBERS});
+      const input = readItems(given, {rule: 'number', type}, MAX_BUFFER);
+      if ('items' in input) this.buffers.set(this.scratch.Cast.toString(BUFFER), type, input.items, shapeOf(given));
     });
   }
 
@@ -252,12 +255,19 @@ export class ComputeExtension implements TurboWarpExtension {
     return JSON.stringify({$buffer: this.scratch.Cast.toString(BUFFER)});
   }
 
+  /** For the blocks of TurboWarp-Arrays and the tasks of TurboWarp-Parallel. */
+  public bufferArray({BUFFER}: Into, util: BlockUtility): string {
+    let array = '';
+    this.attempt(() => { array = JSON.stringify(this.buffers.toArray(this.scratch.Cast.toString(BUFFER), util.target.id)); });
+    return array;
+  }
+
   public bufferItem({BUFFER, INDEX}: Into & {INDEX: unknown}): number | boolean | string {
     return this.buffers.item(this.scratch.Cast.toString(BUFFER), this.scratch.Cast.toNumber(INDEX));
   }
 
   public bufferLength({BUFFER}: Into): number {
-    return this.buffers.get(this.scratch.Cast.toString(BUFFER))?.numbers.length ?? 0;
+    return this.buffers.length(this.scratch.Cast.toString(BUFFER));
   }
 
   public replaceItem({BUFFER, INDEX, VALUE}: Into & {INDEX: unknown; VALUE: unknown}): void {
@@ -342,14 +352,15 @@ export class ComputeExtension implements TurboWarpExtension {
     };
     this.error = '';
     try {
-      const {request, program, source} = this.request(args, input(), targetId, into === undefined ? MAX_ITEMS : MAX_BUFFER);
+      const given = input();
+      const {request, program, source} = this.request(args, given, targetId, into === undefined ? MAX_ITEMS : MAX_BUFFER);
       task.handle = this.manager.submit(request, {
         onStarted: () => { task.state = 'running'; },
         onProgress: (done, total) => { task.progress = Math.floor((done / total) * 100); },
         onSettled: (outcome) => {
           task.engine = outcome.stats.engine ?? '';
           task.ms = Math.round(outcome.stats.totalMs * 10) / 10;
-          finish(outcome.state === 'done' ? this.keep(outcome.values, program, source, into)
+          finish(outcome.state === 'done' ? this.keep(outcome.values, program, source, into, shapeOf(given))
             : {state: outcome.state, error: describe(outcome.error)});
         }
       });
@@ -384,14 +395,16 @@ export class ComputeExtension implements TurboWarpExtension {
   }
 
   /** The outcome of a task that is done, in the buffer if there is one. */
-  private keep(values: Float64Array, program: Program | Handwritten, source: FunctionSource, into: string | undefined): Settled {
+  private keep(
+    values: Float64Array, program: Program | Handwritten, source: FunctionSource, into: string | undefined, shape: Shape | undefined
+  ): Settled {
     const item = program.result !== 'bool' && source.returns?.type === 'integer' ? values.findIndex((value) => !Number.isInteger(value)) : -1;
     if (item >= 0) {
       return {state: 'failed', error: describe(new ComputeError('NUMERIC', `Item ${item} (from 0) gives ${values[item]}, not a whole number.`, {item}))};
     }
     if (into === undefined) return {state: 'done', result: program.result === 'bool' ? Array.from(values, (value) => value === 1) : [...values]};
     try {
-      this.buffers.set(into, program.result, values);
+      this.buffers.set(into, program.result, values, shape);
       return {state: 'done', result: into};
     } catch (error) {
       return {state: 'failed', error: describe(error)};
@@ -476,6 +489,9 @@ export class ComputeExtension implements TurboWarpExtension {
 
 type Settled = {state: 'done'; result: unknown[] | string} | {state: 'failed' | 'cancelled'; error: string};
 
+/** There is one result for each item. So a picture or a table stays one. */
+const shapeOf = (given: GivenItems) => ('buffer' in given ? given.buffer.shape : undefined);
+
 /** Clones share the blocks of their sprite, and so what was written for them. */
 const implementationKey = ({blockId}: FunctionSource, language: Handwritten['language']) => `${language} ${blockId}`;
 
@@ -487,6 +503,7 @@ function readEngine(value: string): EngineChoice {
 const noPort = () => new ComputeError('UNAVAILABLE', 'Add TurboWarp-Named-Functions 0.22.0 or newer to the project.');
 
 function describe(error: unknown): string {
-  if (error instanceof ComputeError) return `${error.code}: ${error.message}`;
+  // The errors of TurboWarp-Arrays have codes, too, but may come from a copy of it in another extension.
+  if (error instanceof Error && 'code' in error) return `${String(error.code)}: ${error.message}`;
   return String(error);
 }

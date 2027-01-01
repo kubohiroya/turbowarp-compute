@@ -37,6 +37,16 @@
       ]
     },
     {
+      "opcode": "bufferArray",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "BUFFER",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
       "opcode": "bufferItem",
       "blockType": "REPORTER",
       "arguments": [

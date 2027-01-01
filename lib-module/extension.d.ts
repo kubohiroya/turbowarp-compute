@@ -70,6 +70,8 @@ export declare class ComputeExtension implements TurboWarpExtension {
         TYPE: unknown;
     }): void;
     buffer({ BUFFER }: Into): string;
+    /** For the blocks of TurboWarp-Arrays and the tasks of TurboWarp-Parallel. */
+    bufferArray({ BUFFER }: Into, util: BlockUtility): string;
     bufferItem({ BUFFER, INDEX }: Into & {
         INDEX: unknown;
     }): number | boolean | string;
