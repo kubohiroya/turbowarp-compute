@@ -29,8 +29,21 @@ export interface FunctionCallsPort {
     readonly returnOpcode: string;
     argumentName(block: SavedBlock, blocks: SavedBlocks): string | undefined;
     resolve(callee: string, targetId: string): FunctionSource | undefined;
-    call(callee: string, args: unknown, targetId: string): Promise<unknown>;
+    /** From 0.30.0 on. Does not reject. */
+    callResult?(callee: string, args: unknown, targetId: string): Promise<CallResult>;
+    /** Up to 0.29.1. */
+    call?(callee: string, args: unknown, targetId: string): Promise<unknown>;
     adopt(promise: Promise<unknown>): {
         $promise: string;
     };
 }
+export type CallResult = {
+    readonly ok: true;
+    readonly value: unknown;
+} | {
+    readonly ok: false;
+    readonly code: string;
+    readonly message: string;
+};
+/** Calls a function through whichever of the two the installed version offers, and gives why it failed, if it did. */
+export declare function callFunction(port: FunctionCallsPort, callee: string, args: unknown, targetId: string): Promise<string | undefined>;

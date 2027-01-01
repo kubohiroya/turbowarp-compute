@@ -5,7 +5,7 @@ import {bundleModuleMetadata, createExtension} from '../src/bundle-module.js';
 import {ComputeError} from '../src/errors.js';
 import {createJsEngine} from '../src/engine-js.js';
 import {ComputeExtension} from '../src/extension.js';
-import {CALL_BLOCKS_PORT, FUNCTION_CALLS_PORT, type FunctionSource, type SavedBlocks} from '../src/function-port.js';
+import {CALL_BLOCKS_PORT, FUNCTION_CALLS_PORT, type CallResult, type FunctionCallsPort, type FunctionSource, type SavedBlocks} from '../src/function-port.js';
 import type {Kernel} from '../src/kernel.js';
 import {japaneseLabels} from '../src/japanese-labels.js';
 import type {TaskCallbacks, TaskManager, TaskOutcome, TaskRequest} from '../src/manager.js';
@@ -390,6 +390,37 @@ describe('when a task ends without a call', () => {
     start('scale', '[1]', '{"by":1}', 'missing');
     finish();
     await vi.waitFor(() => expect(extension.lastError()).toContain('Unknown function: missing'));
+  });
+});
+
+describe('with Named Functions 0.30.0 or newer, which has callResult in place of call', () => {
+  const answer = (result: CallResult) => {
+    const callResult = vi.fn<NonNullable<FunctionCallsPort['callResult']>>(async () => result);
+    runtime[FUNCTION_CALLS_PORT] = {...runtime[FUNCTION_CALLS_PORT] as FunctionCallsPort, call: undefined, callResult};
+    start('scale', '[1,2]', '{"by":10}');
+    finish();
+    return callResult;
+  };
+
+  it('calls the function with the results', async () => {
+    expect(answer({ok: true, value: ''}).mock.calls).toEqual([['show', {result: [10, 20], error: '', task: 1}, 'cat']]);
+    await Promise.resolve();
+    expect([info('state'), extension.lastError()]).toEqual(['done', '']);
+  });
+
+  it('tells why the function failed, but not that it was stopped', async () => {
+    answer({ok: false, code: 'CALL_FAILED', message: 'A block failed.'});
+    await vi.waitFor(() => expect(extension.lastError()).toBe('The function to call afterwards failed: A block failed.'));
+    await answer({ok: false, code: 'CANCELLED', message: 'Stopped.'}).mock.results[0]!.value;
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(extension.lastError()).toBe('');
+  });
+
+  it('tells when there is no known way to call it', async () => {
+    runtime[FUNCTION_CALLS_PORT] = {...runtime[FUNCTION_CALLS_PORT] as FunctionCallsPort, call: undefined};
+    start('scale', '[1]', '{"by":1}');
+    finish();
+    await vi.waitFor(() => expect(extension.lastError()).toContain('offers no way to call it'));
   });
 });
 

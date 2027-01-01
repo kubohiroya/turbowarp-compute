@@ -6,7 +6,7 @@ import { checkWat } from './engine-wasm.js';
 import { checkWgsl } from './engine-wgsl.js';
 import { CONVERSION_NOTES_PORT, noteText, readUses } from './conversion-notes.js';
 import { ComputeError } from './errors.js';
-import { CALL_BLOCKS_PORT, FUNCTION_CALLS_PORT } from './function-port.js';
+import { callFunction, CALL_BLOCKS_PORT, FUNCTION_CALLS_PORT } from './function-port.js';
 import { bindArguments, MAX_ITEMS, readCount, readGiven, readItems } from './input.js';
 import { isJapanese, japaneseLabels, japaneseMenuTexts } from './japanese-labels.js';
 import { BIT_OPERATIONS, lowerFunction, NUMBER_TYPES } from './lower.js';
@@ -354,8 +354,9 @@ export class ComputeExtension {
         };
         const declared = port.resolve(callee, targetId)?.parameters.properties ?? {};
         const args = Object.fromEntries(Object.entries(all).filter(([name]) => Object.hasOwn(declared, name)));
-        port.call(callee, args, targetId).catch((error) => {
-            this.error = `The function to call afterwards failed: ${error instanceof Error ? error.message : String(error)}`;
+        void callFunction(port, callee, args, targetId).then((failure) => {
+            if (failure !== undefined)
+                this.error = `The function to call afterwards failed: ${failure}`;
         });
     }
     conversionNotes(targetId, locale) {

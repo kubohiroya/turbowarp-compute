@@ -135,14 +135,14 @@ fn kernel(x: f32, by: f32) -> f32 { return x * by; }
 ## Requirements and safety
 
 - The extension runs unsandboxed, because it reads the blocks of the function.
-- TurboWarp-Named-Functions 0.22.0 or newer must be in the project.
+- TurboWarp-Named-Functions 0.22.0 or newer must be in the project. With its versions from 0.30.0 on, calling a function after a task needs 0.6.1 or newer.
 - An array can have up to 100,000 items, a buffer 1,048,576; 16 tasks can wait, and a task may take 30 seconds unless `set time limit of tasks` says otherwise.
 - Only the `type` and `format` of an argument are checked, not other rules of its schema.
 - How it works: [design, in Japanese](docs/design.ja.md).
 
 ## Load the extension
 
-Load it unsandboxed from `https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-compute@0.6.0/dist/compute.js`. WebGPU, variables and calls need 0.2.0 or newer, number types 0.3.0, buffers and handwritten functions 0.4.0, marks in the editor 0.5.0, arrays of other extensions 0.6.0.
+Load it unsandboxed from `https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-compute@0.6.1/dist/compute.js`. WebGPU, variables and calls need 0.2.0 or newer, number types 0.3.0, buffers and handwritten functions 0.4.0, marks in the editor 0.5.0, arrays of other extensions 0.6.0.
 
 ## Block reference
 
