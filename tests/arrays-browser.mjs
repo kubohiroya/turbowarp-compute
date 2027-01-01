@@ -83,7 +83,8 @@ try {
         const got = JSON.stringify(await run(engine, kind, [2, 0, 1]));
         if (got !== wanted) found[`${engine} ${kind}`] = got;
       }
-      found[engine] = [await run(engine, 'u8', [0, 3]), await run(engine, 'u8', [0.5]), await run(engine, 'u8', [0, 1, -1, 9])];
+      // One bad item each: Workers share the items out, and the first error to arrive ends the task.
+      found[engine] = [await run(engine, 'u8', [0, 3]), await run(engine, 'u8', [0.5]), await run(engine, 'u8', [0, 1, -1, 2])];
     }
     manager.release();
     return found;
