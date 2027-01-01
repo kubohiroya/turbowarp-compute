@@ -1,4 +1,5 @@
 import { isHandwritten, isInteger, typeOf } from './ir.js';
+import { layOut } from './read-arrays.js';
 import { fit, scratchMath, scratchMod } from './scratch-math.js';
 import { assembleWat, compileError, signatureText, TYPE_CODES, WAT_TYPES } from './wat.js';
 const F64 = 0x7c, F32 = 0x7d, I32 = 0x7f, VOID = 0x40;
@@ -25,9 +26,17 @@ const TO_F64 = { num: [], f32: [PROMOTE], i32: [F64_OF_I32], u32: [F64_OF_U32], 
 const OF_F64 = {
     num: [], f32: [DEMOTE], i32: [I32_OF_F64], u32: [U32_OF_F64], bool: [I32_OF_F64]
 };
+/** Instructions that load a number of an array and make it f64, with the bytes it takes as a power of 2. */
+const LOADS = {
+    f64: { size: 3, code: [0x2b, 3, 0] }, f32: { size: 2, code: [0x2a, 2, 0, PROMOTE] },
+    i32: { size: 2, code: [0x28, 2, 0, F64_OF_I32] }, u32: { size: 2, code: [0x28, 2, 0, F64_OF_U32] },
+    i16: { size: 1, code: [0x2e, 1, 0, F64_OF_I32] }, u16: { size: 1, code: [0x2f, 1, 0, F64_OF_I32] },
+    i8: { size: 0, code: [0x2c, 0, 0, F64_OF_I32] }, u8: { size: 0, code: [0x2d, 0, 0, F64_OF_I32] }
+};
+const ARRAY_GLOBALS = ['address', 'length', 'rows', 'columns'];
 const PAGE = 65536;
 export function compileWasm(kernel) {
-    const { program, bindings } = kernel;
+    const { program, bindings, arrays = [] } = kernel;
     if (isHandwritten(program))
         return compileHandwritten({ program, bindings });
     const imported = [];
@@ -39,7 +48,7 @@ export function compileWasm(kernel) {
     // Imports come first in the numbering of functions. The first round finds them all, the second uses them.
     const compileAll = () => functions.map((body) => ({
         params: body.params.map(({ type }) => wasmType(type)), results: [wasmType(body.result)],
-        body: compileFunction(body, importIndex, (index) => imported.length + index)
+        body: compileFunction(body, importIndex, (index) => imported.length + index, program.outer, arrays)
     }));
     compileAll();
     const compiled = compileAll();
@@ -99,7 +108,7 @@ export function checkWat(program) {
 }
 const wasmType = (type) => (type === 'num' ? F64 : type === 'f32' ? F32 : I32);
 /** Puts `map` after the functions. The end of the last function is noted in `place`. */
-function assemble({ program: { params, result }, bindings }, functions, imported, kernel, outerCount, place) {
+function assemble({ program: { params, result }, bindings, arrays = [] }, functions, imported, kernel, outerCount, place) {
     // map's own parameters: 0 count, 1 start, 2 input, 3 output, 4... arguments. Its locals are the position and a result.
     const argCount = bindings.reduce((most, binding) => (typeof binding === 'object' ? Math.max(most, binding.arg + 1) : most), 0);
     const at = 4 + argCount + outerCount;
@@ -134,9 +143,12 @@ function assemble({ program: { params, result }, bindings }, functions, imported
         ...section(2, imported.map(({ name, arity }) => [...text('m'), ...text(name), 0, arity - 1])),
         ...section(3, [...functions, 'map'].map((_, index) => u32(2 + index))),
         ...section(5, [[0, 1]]),
-        ...section(6, [[I32, 1, I32_CONST, 0, END], ...outer.map(() => [F64, 1, ...f64(0), END])]),
+        ...section(6, [[I32, 1, I32_CONST, 0, END], ...outer.map(() => [F64, 1, ...f64(0), END]),
+            ...Array.from({ length: 1 + arrays.length * ARRAY_GLOBALS.length }, () => [I32, 1, I32_CONST, 0, END])]),
         ...section(7, [
-            [...text('map'), 0, ...u32(imported.length + functions.length)], [...text('memory'), 2, 0], [...text('at'), 3, 0]
+            [...text('map'), 0, ...u32(imported.length + functions.length)], [...text('memory'), 2, 0], [...text('at'), 3, 0],
+            [...text('outside'), 3, ...u32(1 + outerCount)],
+            ...arrays.flatMap((_, array) => ARRAY_GLOBALS.map((name, index) => [...text(`${name}${array}`), 3, ...u32(arrayGlobal(outerCount, array, index))]))
         ]),
         ...section(10, [...functions.map(({ body }) => body), mapBody])
     ]);
@@ -144,7 +156,8 @@ function assemble({ program: { params, result }, bindings }, functions, imported
         place.end = bytes.length - mapBody.length;
     return bytes;
 }
-function compileFunction({ params, locals, body }, importIndex, functionIndex) {
+const arrayGlobal = (outerCount, array, index) => 2 + outerCount + array * ARRAY_GLOBALS.length + index;
+function compileFunction({ params, locals, body }, importIndex, functionIndex, outerCount, arrays) {
     // Three numbers of 64 bits, one of 32 and two integers for passing. The counters of repeat loops follow them.
     const firstLocal = params.length;
     const x = firstLocal + locals.length, y = x + 1, z = x + 2, single = x + 3, m = x + 4, n = x + 5;
@@ -170,6 +183,13 @@ function compileFunction({ params, locals, body }, importIndex, functionIndex) {
         }
         return [...code, SET, ...u32(x), GET, ...u32(x), ...f64(0), GET, ...u32(x), GET, ...u32(x), F64_EQ, SELECT];
     };
+    const arrayInfo = (array, what) => [0x23, ...u32(arrayGlobal(outerCount, array, ARRAY_GLOBALS.indexOf(what)))];
+    /** A place as an integer, or a stop if there is none. What is no number fails every comparison. */
+    const place = (at, array, limit) => [
+        ...expression(at), TEE, ...u32(x), ...f64(0), F64_GE, GET, ...u32(x), ...arrayInfo(array, limit), F64_OF_U32, F64_LT, I32_AND,
+        GET, ...u32(x), NATIVE.floor, GET, ...u32(x), F64_EQ, I32_AND,
+        I32_EQZ, IF, VOID, I32_CONST, 1, 0x24, ...u32(1 + outerCount), UNREACHABLE, END, GET, ...u32(x), U32_OF_F64
+    ];
     /** The same as f64, for what has no form of its own for 32 bits. */
     const wide = (value) => [...usable(value), ...TO_F64[typeOf(value)]];
     function expression(node) {
@@ -183,6 +203,19 @@ function compileFunction({ params, locals, body }, importIndex, functionIndex) {
             case 'number': return [...expression(node.value), ...(isInteger(typeOf(node)) ? [] : [F64_OF_I32, ...OF_F64[typeOf(node)]])];
             case 'convert': return convert(node.value, node.type);
             case 'outer': return [0x23, ...u32(1 + node.index)];
+            case 'size': return [...arrayInfo(node.array, node.what), F64_OF_U32];
+            case 'read': {
+                const { array, at: [first, second], channel } = node;
+                const { size, code: load } = LOADS[arrays[array]];
+                return [
+                    ...arrayInfo(array, 'address'),
+                    ...(!second ? place(first, array, 'length') : [
+                        ...place(first, array, 'rows'), ...arrayInfo(array, 'columns'), INTEGER.multiply, ...place(second, array, 'columns'), I32_ADD
+                    ]),
+                    ...(channel === undefined ? [] : [I32_CONST, 2, BITS.left, I32_CONST, channel, I32_ADD]),
+                    I32_CONST, size, BITS.left, I32_ADD, ...load
+                ];
+            }
             case 'checked': return [
                 ...finite(node.value), ...(!node.whole ? [] : typeOf(node) === 'f32'
                     ? [NATIVE32.floor, GET, ...u32(single), F32_NE, IF, VOID, UNREACHABLE, END, GET, ...u32(single)]
@@ -300,14 +333,33 @@ export function createWasmEngine(kernel) {
     const memory = exports.memory;
     const at = exports.at;
     const map = exports.map;
-    return ({ start, count, items, args, outer }) => {
-        // An item without a value is its own number, so it is written out for the module.
-        const size = count * 8;
-        const missing = Math.ceil((size * 2 - memory.buffer.byteLength) / PAGE);
+    const global = (name) => exports[name];
+    let kept;
+    /** Where the arrays end and the items begin. */
+    let first = 0;
+    const reserve = (bytes) => {
+        const missing = Math.ceil((bytes - memory.buffer.byteLength) / PAGE);
         if (missing > 0)
             memory.grow(missing);
+    };
+    const keep = (arrays) => {
+        const { addresses, size } = layOut(arrays, ({ numbers }) => Math.ceil(numbers.byteLength / 8) * 8);
+        first = size;
+        reserve(first);
+        arrays.forEach(({ numbers, rows, columns }, array) => {
+            new Uint8Array(memory.buffer).set(new Uint8Array(numbers.buffer, numbers.byteOffset, numbers.byteLength), addresses[array]);
+            [addresses[array], numbers.length, rows, columns].forEach((value, index) => { global(`${ARRAY_GLOBALS[index]}${array}`).value = value; });
+        });
+        kept = arrays;
+    };
+    return ({ start, count, items, args, outer, arrays }) => {
+        if (arrays && arrays !== kept)
+            keep(arrays);
+        // An item without a value is its own number, so it is written out for the module.
+        const size = count * 8;
+        reserve(first + size * 2);
         if (kernel.bindings.includes('item')) {
-            const input = new Float64Array(memory.buffer, 0, count);
+            const input = new Float64Array(memory.buffer, first, count);
             if (items)
                 input.set(items);
             else
@@ -315,19 +367,22 @@ export function createWasmEngine(kernel) {
                     input[index] = start + index;
         }
         try {
-            map(count, start, 0, size, ...args, ...outer);
+            map(count, start, first, first + size, ...args, ...outer);
         }
         catch (error) {
-            if (error instanceof WebAssembly.RuntimeError)
-                return { fault: start + at.value };
+            if (error instanceof WebAssembly.RuntimeError) {
+                const outside = global('outside').value === 1;
+                global('outside').value = 0;
+                return { fault: start + at.value, ...(outside ? { outside } : {}) };
+            }
             throw error;
         }
-        return { values: new Float64Array(memory.buffer, size, count).slice() };
+        return { values: new Float64Array(memory.buffer, first + size, count).slice() };
     };
 }
 /** Whether a value is a number for sure, so that no check is needed. Input is checked before a task starts. */
 function alwaysNumber(value) {
-    if (['const', 'param', 'number', 'outer', 'checked', 'call'].includes(value.op))
+    if (['const', 'param', 'number', 'outer', 'checked', 'call', 'read', 'size'].includes(value.op))
         return true;
     if (value.op === 'convert')
         return alwaysNumber(value.value) || isInteger(value.type);

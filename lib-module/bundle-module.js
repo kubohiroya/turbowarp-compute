@@ -388,7 +388,7 @@ var block_definitions_default = {
       opcode: "startInto",
       blockType: "COMMAND",
       text: "start computing [FUNCTION] for [ITEMS] arguments [ARGS] on [ENGINE] into buffer [BUFFER] then call [THEN]",
-      description: "Like the other start blocks, but keeps the results in a buffer, for up to 1,048,576 items. The items are a JSON array, `buffer [BUFFER]`, an array of TurboWarp-Arrays, or a count, where every item is its own number from 0. The function to call afterwards gets the name of the buffer as `result`, or empty text after an error. The buffer changes only when the task is done.",
+      description: "Like the other start blocks, but keeps the results in a buffer, for up to 16,777,216 items. The items are a JSON array, `buffer [BUFFER]`, an array of TurboWarp-Arrays, or a count, where every item is its own number from 0. The function to call afterwards gets the name of the buffer as `result`, or empty text after an error. The buffer changes only when the task is done.",
       arguments: {
         FUNCTION: {
           type: "STRING",
@@ -799,6 +799,8 @@ function typeOf(expression) {
     case "not":
       return "bool";
     case "outer":
+    case "read":
+    case "size":
       return "num";
     case "checked":
       return typeOf(expression.value);
@@ -858,8 +860,7 @@ function bitOperation(name, type, left, right) {
 }
 
 // src/buffers.ts
-var MAX_BUFFER = 1048576;
-var MAX_BUFFERED = 16 * MAX_BUFFER;
+var MAX_BUFFER = 2 ** 24;
 var ARRAYS = { num: Float64Array, f32: Float32Array, i32: Int32Array, u32: Uint32Array, bool: Uint8Array };
 var Buffers = class {
   constructor(arrays) {
@@ -883,14 +884,16 @@ var Buffers = class {
   /** Copies the numbers, which have to fit into the type. */
   set(name, type, numbers, shape) {
     if (numbers.length > MAX_BUFFER) throw new ComputeError("LIMIT", `${numbers.length} numbers are more than the ${MAX_BUFFER} a buffer can take.`);
-    let others = 0;
-    for (const [other, { length }] of this.all) if (other !== name) others += length;
-    if (others + numbers.length > MAX_BUFFERED) {
-      throw new ComputeError("LIMIT", `All buffers together can take ${MAX_BUFFERED} numbers. Delete some of them.`);
-    }
-    const ref = this.arrays.adopt(ARRAYS[type].from(numbers), { shape, keep: "project" });
+    const made = new ARRAYS[type](numbers);
+    const old = this.all.get(name);
+    const before = old && this.arrays.read(old.ref);
     this.delete(name);
-    this.all.set(name, { type, ref, length: numbers.length });
+    try {
+      this.all.set(name, { type, ref: this.arrays.adopt(made, { shape, keep: "project" }), length: made.length });
+    } catch (error) {
+      if (before) this.all.set(name, { ...old, ref: this.arrays.adopt(before.array, { shape: before.shape, keep: "project" }) });
+      throw error;
+    }
   }
   /** A copy for the blocks of TurboWarp-Arrays and other extensions. It ends with the run, as all arrays of blocks do. */
   toArray(name, owner) {
@@ -928,6 +931,60 @@ var Buffers = class {
   }
 };
 var noBuffer = (name) => new ComputeError("INVALID_INPUT", `There is no buffer ${name}.`);
+
+// src/read-arrays.ts
+var GPU_LENGTH = 2 ** 24;
+var GPU_BYTES = 128 * 1024 * 1024;
+var KINDS2 = {
+  Float64Array: "f64",
+  Float32Array: "f32",
+  Int32Array: "i32",
+  Uint32Array: "u32",
+  Int16Array: "i16",
+  Uint16Array: "u16",
+  Int8Array: "i8",
+  Uint8Array: "u8",
+  Uint8ClampedArray: "u8"
+};
+function snapshot({ name, table, picture }, { numbers, shape }, gpu, copied) {
+  const invalid2 = (reason) => new ComputeError("INVALID_INPUT", `The array ${name} ${reason}`);
+  const size = (wanted) => wanted.join(" x ");
+  if (table && shape.length !== 2) throw invalid2(`has ${size(shape)} numbers, and so no rows and columns.`);
+  if (picture && (shape.length !== 3 || shape[2] !== 4)) throw invalid2(`has ${size(shape)} numbers, which is not a picture.`);
+  if (copied) return copied;
+  const kind = KINDS2[Object.prototype.toString.call(numbers).slice(8, -1)];
+  if (gpu && numbers.length > GPU_LENGTH) throw new ComputeError("LIMIT", `The array ${name} has more than the ${GPU_LENGTH} numbers that WebGPU can count.`);
+  if (["f64", "f32", "i32", "u32"].includes(kind)) {
+    const whole = gpu ? GPU_LENGTH : Infinity;
+    for (let index = 0; index < numbers.length; index++) {
+      const value = numbers[index];
+      if (!Number.isFinite(value)) throw invalid2(`holds ${value} at ${index} (from 0), which is not a finite number.`);
+      if (gpu && (Number.isInteger(value) ? Math.abs(value) > whole : !Number.isFinite(Math.fround(value)))) {
+        throw invalid2(`holds ${value} at ${index} (from 0). WebGPU works with 32-bit numbers, which hold whole numbers only up to ${GPU_LENGTH}.`);
+      }
+    }
+  }
+  return { kind, numbers: numbers.slice(), rows: shape[0], columns: shape[1] ?? 1 };
+}
+function layOut(arrays, sizeOf) {
+  const known = /* @__PURE__ */ new Map();
+  let size = 0;
+  const addresses = arrays.map((array) => {
+    const found = known.get(array.numbers);
+    if (found !== void 0) return found;
+    const address = size;
+    known.set(array.numbers, address);
+    size += sizeOf(array);
+    return address;
+  });
+  return { addresses, size };
+}
+function checkGpuBytes(arrays) {
+  const bytes = layOut(arrays, gpuWords).size * 4;
+  if (bytes > GPU_BYTES) throw new ComputeError("LIMIT", `The arrays that the function reads take ${bytes} bytes, more than the ${GPU_BYTES} for WebGPU.`);
+}
+var perWord = (kind) => kind === "u8" || kind === "i8" ? 4 : kind === "u16" || kind === "i16" ? 2 : 1;
+var gpuWords = ({ kind, numbers }) => Math.ceil(numbers.length / perWord(kind));
 
 // src/wat.ts
 var TYPE_CODES = { i32: 127, i64: 126, f32: 125, f64: 124 };
@@ -1286,8 +1343,19 @@ var OF_F64 = {
   u32: [U32_OF_F64],
   bool: [I32_OF_F64]
 };
+var LOADS = {
+  f64: { size: 3, code: [43, 3, 0] },
+  f32: { size: 2, code: [42, 2, 0, PROMOTE] },
+  i32: { size: 2, code: [40, 2, 0, F64_OF_I32] },
+  u32: { size: 2, code: [40, 2, 0, F64_OF_U32] },
+  i16: { size: 1, code: [46, 1, 0, F64_OF_I32] },
+  u16: { size: 1, code: [47, 1, 0, F64_OF_I32] },
+  i8: { size: 0, code: [44, 0, 0, F64_OF_I32] },
+  u8: { size: 0, code: [45, 0, 0, F64_OF_I32] }
+};
+var ARRAY_GLOBALS = ["address", "length", "rows", "columns"];
 function compileWasm(kernel) {
-  const { program, bindings } = kernel;
+  const { program, bindings, arrays = [] } = kernel;
   if (isHandwritten(program)) return compileHandwritten({ program, bindings });
   const imported = [];
   const importIndex = (name, arity, apply) => {
@@ -1298,7 +1366,7 @@ function compileWasm(kernel) {
   const compileAll = () => functions.map((body) => ({
     params: body.params.map(({ type }) => wasmType(type)),
     results: [wasmType(body.result)],
-    body: compileFunction(body, importIndex, (index) => imported.length + index)
+    body: compileFunction(body, importIndex, (index) => imported.length + index, program.outer, arrays)
   }));
   compileAll();
   const compiled = compileAll();
@@ -1351,7 +1419,7 @@ function checkWat(program) {
   throw compileError(detail, offset === void 0 ? void 0 : lineAt?.(Number(offset)));
 }
 var wasmType = (type) => type === "num" ? F64 : type === "f32" ? F32 : I32;
-function assemble({ program: { params, result }, bindings }, functions, imported, kernel, outerCount, place) {
+function assemble({ program: { params, result }, bindings, arrays = [] }, functions, imported, kernel, outerCount, place) {
   const argCount = bindings.reduce((most, binding) => typeof binding === "object" ? Math.max(most, binding.arg + 1) : most, 0);
   const at = 4 + argCount + outerCount;
   const outer = Array.from({ length: outerCount }, (_, index) => index);
@@ -1430,18 +1498,25 @@ function assemble({ program: { params, result }, bindings }, functions, imported
     ...section(2, imported.map(({ name, arity }) => [...text("m"), ...text(name), 0, arity - 1])),
     ...section(3, [...functions, "map"].map((_, index) => u32(2 + index))),
     ...section(5, [[0, 1]]),
-    ...section(6, [[I32, 1, I32_CONST, 0, END2], ...outer.map(() => [F64, 1, ...f64(0), END2])]),
+    ...section(6, [
+      [I32, 1, I32_CONST, 0, END2],
+      ...outer.map(() => [F64, 1, ...f64(0), END2]),
+      ...Array.from({ length: 1 + arrays.length * ARRAY_GLOBALS.length }, () => [I32, 1, I32_CONST, 0, END2])
+    ]),
     ...section(7, [
       [...text("map"), 0, ...u32(imported.length + functions.length)],
       [...text("memory"), 2, 0],
-      [...text("at"), 3, 0]
+      [...text("at"), 3, 0],
+      [...text("outside"), 3, ...u32(1 + outerCount)],
+      ...arrays.flatMap((_, array) => ARRAY_GLOBALS.map((name, index) => [...text(`${name}${array}`), 3, ...u32(arrayGlobal(outerCount, array, index))]))
     ]),
     ...section(10, [...functions.map(({ body }) => body), mapBody])
   ]);
   if (place) place.end = bytes.length - mapBody.length;
   return bytes;
 }
-function compileFunction({ params, locals, body }, importIndex, functionIndex) {
+var arrayGlobal = (outerCount, array, index) => 2 + outerCount + array * ARRAY_GLOBALS.length + index;
+function compileFunction({ params, locals, body }, importIndex, functionIndex, outerCount, arrays) {
   const firstLocal = params.length;
   const x = firstLocal + locals.length, y = x + 1, z = x + 2, single = x + 3, m = x + 4, n = x + 5;
   let counters = 0;
@@ -1476,6 +1551,39 @@ function compileFunction({ params, locals, body }, importIndex, functionIndex) {
     }
     return [...code2, SET, ...u32(x), GET, ...u32(x), ...f64(0), GET, ...u32(x), GET, ...u32(x), F64_EQ, SELECT];
   };
+  const arrayInfo = (array, what) => [35, ...u32(arrayGlobal(outerCount, array, ARRAY_GLOBALS.indexOf(what)))];
+  const place = (at, array, limit2) => [
+    ...expression(at),
+    TEE,
+    ...u32(x),
+    ...f64(0),
+    F64_GE,
+    GET,
+    ...u32(x),
+    ...arrayInfo(array, limit2),
+    F64_OF_U32,
+    F64_LT,
+    I32_AND,
+    GET,
+    ...u32(x),
+    NATIVE.floor,
+    GET,
+    ...u32(x),
+    F64_EQ,
+    I32_AND,
+    I32_EQZ,
+    IF,
+    VOID2,
+    I32_CONST,
+    1,
+    36,
+    ...u32(1 + outerCount),
+    UNREACHABLE,
+    END2,
+    GET,
+    ...u32(x),
+    U32_OF_F64
+  ];
   const wide = (value) => [...usable(value), ...TO_F64[typeOf(value)]];
   function expression(node) {
     switch (node.op) {
@@ -1495,6 +1603,28 @@ function compileFunction({ params, locals, body }, importIndex, functionIndex) {
         return convert(node.value, node.type);
       case "outer":
         return [35, ...u32(1 + node.index)];
+      case "size":
+        return [...arrayInfo(node.array, node.what), F64_OF_U32];
+      case "read": {
+        const { array, at: [first, second], channel } = node;
+        const { size, code: load } = LOADS[arrays[array]];
+        return [
+          ...arrayInfo(array, "address"),
+          ...!second ? place(first, array, "length") : [
+            ...place(first, array, "rows"),
+            ...arrayInfo(array, "columns"),
+            INTEGER.multiply,
+            ...place(second, array, "columns"),
+            I32_ADD
+          ],
+          ...channel === void 0 ? [] : [I32_CONST, 2, BITS.left, I32_CONST, channel, I32_ADD],
+          I32_CONST,
+          size,
+          BITS.left,
+          I32_ADD,
+          ...load
+        ];
+      }
       case "checked":
         return [
           ...finite(node.value),
@@ -1722,7 +1852,7 @@ function compileFunction({ params, locals, body }, importIndex, functionIndex) {
   return functionBody([...locals.map(wasmType), F64, F64, F64, F32, I32, I32, ...Array(counters).fill(F64)], [...code, UNREACHABLE]);
 }
 function alwaysNumber(value) {
-  if (["const", "param", "number", "outer", "checked", "call"].includes(value.op)) return true;
+  if (["const", "param", "number", "outer", "checked", "call", "read", "size"].includes(value.op)) return true;
   if (value.op === "convert") return alwaysNumber(value.value) || isInteger(value.type);
   if (isInteger(typeOf(value))) return true;
   return value.op === "math" && ["abs", "floor", "ceiling", "round"].includes(value.name);
@@ -1903,6 +2033,10 @@ var FORMATS = {
   integer: { int32: "i32", uint32: "u32" },
   number: { float: "f32", double: "f64" }
 };
+var BUFFER = { item: `${extensionConfig.id}_bufferItem`, length: `${extensionConfig.id}_bufferLength` };
+var ARRAY = { item: "kubohiroyaarrays_item", at: "kubohiroyaarrays_at", pixel: "kubohiroyaarrays_pixel", info: "kubohiroyaarrays_info" };
+var SIZES = { length: 0, rows: 0, columns: 0 };
+var CHANNELS = { red: 0, green: 1, blue: 2, opacity: 3 };
 var MAX_BLOCKS = 5e3;
 var MAX_DEPTH2 = 200;
 var NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/iu;
@@ -1939,9 +2073,9 @@ function ruleOf(source, name) {
   return String(source.parameters.properties[name]?.type);
 }
 function lowerFunction(source, project) {
-  const shared = { project, functions: [], known: /* @__PURE__ */ new Map(), outer: [], double: false, count: 0 };
+  const shared = { project, functions: [], known: /* @__PURE__ */ new Map(), outer: [], arrays: [], double: false, count: 0 };
   const body = new Lowering(source, shared).run();
-  return { program: { version: 2, ...body, functions: shared.functions, outer: shared.outer.length, ...shared.double ? { double: true } : {} }, outer: shared.outer };
+  return { program: { version: 2, ...body, functions: shared.functions, outer: shared.outer.length, ...shared.double ? { double: true } : {} }, outer: shared.outer, arrays: shared.arrays };
 }
 var Lowering = class _Lowering {
   constructor(source, shared) {
@@ -2089,6 +2223,26 @@ var Lowering = class _Lowering {
         return { op: "or", left: bool("OPERAND1"), right: bool("OPERAND2") };
       case "operator_not":
         return { op: "not", value: bool("OPERAND") };
+      case ARRAY.item:
+        return { op: "read", array: this.array(block, "ARRAY"), at: [into(number2("INDEX"), "num")] };
+      case ARRAY.at:
+        return { op: "read", array: this.array(block, "ARRAY", "table"), at: [into(number2("ROW"), "num"), into(number2("COLUMN"), "num")] };
+      case ARRAY.pixel:
+        return {
+          op: "read",
+          array: this.array(block, "PICTURE", "picture"),
+          at: [into(number2("Y"), "num"), into(number2("X"), "num")],
+          channel: CHANNELS[this.choice(block, "CHANNEL", CHANNELS)]
+        };
+      case ARRAY.info: {
+        const info = String(block.fields?.INFO?.value);
+        if (!Object.hasOwn(SIZES, info)) this.fail(block, `Only the length, rows and columns can be computed with, not ${info}`, "\u8A08\u7B97\u306B\u4F7F\u3048\u308B\u306E\u306F\u3001\u9577\u3055\u30FB\u884C\u6570\u30FB\u5217\u6570\u3060\u3051\u3067\u3059");
+        return { op: "size", array: this.array(block, "ARRAY"), what: info };
+      }
+      case BUFFER.item:
+        return { op: "read", array: this.buffer(block), at: [into(number2("INDEX"), "num")] };
+      case BUFFER.length:
+        return { op: "size", array: this.buffer(block), what: "length" };
       case CONVERT: {
         const name = this.choice(block, "TYPE", NUMBER_TYPES);
         if (name === "f64") this.shared.double = true;
@@ -2162,6 +2316,24 @@ var Lowering = class _Lowering {
     }
     return into(value, type);
   }
+  /** The array has to be in a variable, as its value at the start can be read before the task. */
+  array(block, input, shape) {
+    const inside = this.blocks[block.inputs?.[input]?.block ?? ""];
+    const { id, value } = inside?.opcode === "data_variable" ? inside.fields?.VARIABLE ?? {} : {};
+    if (typeof id !== "string") this.fail(block, "The array must be given as a variable", "\u914D\u5217\u30C7\u30FC\u30BF\u306F\u3001\u5909\u6570\u306B\u5165\u308C\u3066\u304B\u3089\u3001\u305D\u306E\u5909\u6570\u3092\u3053\u3053\u306B\u5165\u308C\u3066\u304F\u3060\u3055\u3044");
+    const { targetId } = this.source;
+    return this.reading({ name: String(value), variable: { targetId, id, name: String(value) } }, shape);
+  }
+  buffer(block) {
+    return this.reading({ name: this.literal(block, "BUFFER", "The buffer", "\u30D0\u30C3\u30D5\u30A1\u30FC\u306E\u540D\u524D") });
+  }
+  reading(wanted, shape) {
+    const { arrays } = this.shared;
+    const found = arrays.findIndex(({ name, variable }) => wanted.variable ? variable?.id === wanted.variable.id && variable.targetId === wanted.variable.targetId : !variable && name === wanted.name);
+    const index = found >= 0 ? found : arrays.push({ ...wanted, table: false, picture: false }) - 1;
+    if (shape) arrays[index][shape] = true;
+    return index;
+  }
   variable(block) {
     const { id, value } = block.fields?.VARIABLE ?? {};
     if (typeof id !== "string") this.fail(block, "The variable is missing", "\u5909\u6570\u304C\u3042\u308A\u307E\u305B\u3093");
@@ -2213,9 +2385,9 @@ var Lowering = class _Lowering {
     if (typeOf(value) !== "bool") this.fail(block, `${name} must be a boolean`, `${name} \u306F\u771F\u507D\u5024\u3067\u306A\u3051\u308C\u3070\u306A\u308A\u307E\u305B\u3093`);
     return value;
   }
-  literal(block, name) {
+  literal(block, name, what = name, japanese = `${name} `) {
     const text2 = this.blocks[block.inputs?.[name]?.block ?? ""];
-    if (text2?.opcode !== "text") this.fail(block, `${name} must be typed text`, `${name} \u306B\u306F\u3001\u30D6\u30ED\u30C3\u30AF\u3067\u306F\u306A\u304F\u6587\u5B57\u3092\u76F4\u63A5\u5165\u308C\u3066\u304F\u3060\u3055\u3044`);
+    if (text2?.opcode !== "text") this.fail(block, `${what} must be typed text`, `${japanese}\u306B\u306F\u3001\u30D6\u30ED\u30C3\u30AF\u3067\u306F\u306A\u304F\u6587\u5B57\u3092\u76F4\u63A5\u5165\u308C\u3066\u304F\u3060\u3055\u3044`);
     return String(text2.fields?.TEXT?.value ?? "");
   }
   local(block, name, type) {
@@ -2280,7 +2452,7 @@ function bindArguments(source, params, text2, counted) {
   const bindings = params.map((param) => {
     if (param === free[0]) return "item";
     if (param === free[1]) return "index";
-    return { arg: args.push(toNumber(given[param.name], ruled(param), `Argument ${param.name}`)) - 1 };
+    return { arg: args.push(toNumber(given[param.name], ruled(param), () => `Argument ${param.name}`)) - 1 };
   });
   return { bindings, args, itemRule: ruled(free[0]) };
 }
@@ -2308,25 +2480,31 @@ function readItems(given, rule, max) {
     return given;
   }
   const what = (index) => `Item ${index} (from 0)`;
-  if ("list" in given) return { items: Float64Array.from(given.list, (item, index) => toNumber(item, rule, what(index), index)) };
+  if ("list" in given) return { items: Float64Array.from(given.list, (item, index) => toNumber(item, rule, what, index)) };
   const { type, numbers } = given.buffer;
   limit(numbers.length, max);
-  if (type === rule.type && (rule.rule !== "integer" || type !== "num")) return { items: Float64Array.from(numbers) };
-  return { items: Float64Array.from(numbers, (item, index) => toNumber(type === "bool" ? item === 1 : item, rule, what(index), index)) };
+  if (type === rule.type && (rule.rule !== "integer" || type !== "num")) return { items: new Float64Array(numbers) };
+  const items = new Float64Array(numbers.length);
+  for (let index = 0; index < items.length; index++) {
+    const item = numbers[index];
+    items[index] = toNumber(type === "bool" ? item === 1 : item, rule, what, index);
+  }
+  return { items };
 }
 function limit(count, max) {
   if (count > max) throw new ComputeError("LIMIT", `${count} items are more than the ${max} a task ${max === MAX_ITEMS ? "without a buffer " : ""}can take.`);
 }
 function toNumber(value, { rule, type }, what, item) {
+  const name = () => what(item);
   if (rule === "boolean") {
-    if (typeof value !== "boolean") throw invalid(`${what} must be true or false.`, item);
+    if (typeof value !== "boolean") throw invalid(`${name()} must be true or false.`, item);
     return value ? 1 : 0;
   }
-  if (typeof value !== "number" || !Number.isFinite(value)) throw invalid(`${what} must be a number.`, item);
-  if (rule === "integer" && !Number.isInteger(value)) throw invalid(`${what} must be a whole number.`, item);
+  if (typeof value !== "number" || !Number.isFinite(value)) throw invalid(`${name()} must be a number.`, item);
+  if (rule === "integer" && !Number.isInteger(value)) throw invalid(`${name()} must be a whole number.`, item);
   if (type === "bool") return value;
   const fitting = fit[type](value);
-  if (isInteger(type) ? fitting !== value : !Number.isFinite(fitting)) throw invalid(`${what} is ${value}, which does not fit into ${type}.`, item);
+  if (isInteger(type) ? fitting !== value : !Number.isFinite(fitting)) throw invalid(`${name()} is ${value}, which does not fit into ${type}.`, item);
   return fitting;
 }
 
@@ -2697,6 +2875,9 @@ var GRACE_MS = 1e3;
 var MAX_TIMEOUT_MS = 2 ** 31 - 1 - GRACE_MS;
 var RANGES_PER_WORKER = 4;
 var GPU_RANGE = 16384;
+var GPU_TARGET_MS = 50;
+var GPU_GROWTH = 4;
+var GPU_LARGEST = 1048576;
 var MAX_KERNELS = 64;
 var TaskManager = class {
   constructor(options) {
@@ -2728,7 +2909,8 @@ var TaskManager = class {
       callbacks,
       total,
       values: new Float64Array(total),
-      waiting: ranges(total, lane === "gpu" ? Math.ceil(total / GPU_RANGE) : this.size.cpu * RANGES_PER_WORKER),
+      waiting: ranges(total, lane === "gpu" ? 1 : this.size.cpu * RANGES_PER_WORKER),
+      size: lane === "gpu" ? GPU_RANGE : Infinity,
       done: 0,
       submitted: this.now(),
       workMs: 0,
@@ -2785,7 +2967,7 @@ var TaskManager = class {
       }
       this.tasks.delete(task.id);
       this.tasks.set(task.id, task);
-      void this.run(slot, task, task.waiting.shift());
+      void this.run(slot, task, take(task));
     }
   }
   start(lane) {
@@ -2795,6 +2977,7 @@ var TaskManager = class {
       worker,
       api: wrap(worker),
       kernels: /* @__PURE__ */ new Set(),
+      arrays: /* @__PURE__ */ new Set(),
       task: void 0,
       proven: false,
       idle: void 0,
@@ -2812,7 +2995,7 @@ var TaskManager = class {
   async run(slot, task, { start, count }) {
     clearTimeout(slot.idle);
     slot.task = task;
-    const { kernel, engine, input, args, outer = [] } = task.request;
+    const { kernel, engine, input, args, outer = [], arrays } = task.request;
     const limit2 = limitOf(task);
     if (task.started === void 0) {
       task.started = this.now();
@@ -2825,9 +3008,12 @@ var TaskManager = class {
       });
       const known = slot.kernels.has(task.kernelId);
       slot.kernels.add(task.kernelId);
+      const sent = slot.arrays.has(task.id);
+      if (arrays) slot.arrays.add(task.id);
       const response = await Promise.race([failed, slot.api.run({
         id: task.kernelId,
         ...known ? {} : { prepare: { kernel, engine } },
+        ...arrays ? { task: task.id, ...sent ? {} : { arrays } } : {},
         ...limit2 && task.lane === "gpu" ? { limitMs: Math.max(1, limit2 - (this.now() - task.started)) } : {},
         range: { start, count, args, outer, ..."items" in input ? { items: input.items.slice(start, start + count) } : {} }
       })]);
@@ -2850,7 +3036,11 @@ var TaskManager = class {
       return;
     }
     if ("fault" in response) {
-      this.settle(task, new ComputeError(
+      this.settle(task, response.outside ? new ComputeError(
+        "OUTSIDE",
+        `Item ${response.fault} (from 0) reads a place that an array does not have.`,
+        { item: response.fault }
+      ) : new ComputeError(
         "NUMERIC",
         `Item ${response.fault} (from 0) gives a value that is not a finite number, or compares one.`,
         { item: response.fault }
@@ -2859,6 +3049,7 @@ var TaskManager = class {
     }
     task.values.set(response.values, start);
     task.done += response.values.length;
+    if (task.lane === "gpu") task.size = nextSize(response.values.length, response.ms);
     guard(() => task.callbacks.onProgress?.(task.done, task.total));
     if (task.done === task.total) this.settle(task);
   }
@@ -2867,6 +3058,10 @@ var TaskManager = class {
     clearTimeout(task.timer);
     task.waiting = [];
     for (const slot of [...this.slots]) if (slot.task === task) this.end(slot, error ?? new Error("Settled"));
+    for (const slot of this.slots) {
+      if (slot.arrays.delete(task.id)) slot.api.forget(task.id).catch(() => {
+      });
+    }
     const stats = {
       totalMs: this.now() - task.submitted,
       workMs: task.workMs,
@@ -2893,6 +3088,14 @@ var TaskManager = class {
 };
 var limitOf = ({ request: { timeoutMs = DEFAULT_TIMEOUT_MS } }) => Math.min(timeoutMs, MAX_TIMEOUT_MS);
 var timeout = (ms) => new ComputeError("TIMEOUT", `The task did not finish within ${ms / 1e3} seconds.`);
+function take({ waiting, size }) {
+  const { start, count } = waiting.shift();
+  if (count > size) waiting.unshift({ start: start + size, count: count - size });
+  return { start, count: Math.min(count, size) };
+}
+function nextSize(count, ms) {
+  return Math.min(GPU_LARGEST, Math.max(GPU_RANGE, Math.floor(count * Math.min(GPU_GROWTH, GPU_TARGET_MS / Math.max(ms, 0.1)))));
+}
 function ranges(total, parts) {
   const count = Math.min(total, parts);
   const edge = (index) => Math.floor(index * total / count);
@@ -2910,7 +3113,7 @@ function messageOf(error) {
 }
 
 // src/worker-source.ts
-var worker_source_default = '"use strict";(()=>{var st=Symbol("Comlink.proxy"),zt=Symbol("Comlink.endpoint"),Kt=Symbol("Comlink.releaseProxy"),Ie=Symbol("Comlink.finalizer"),pe=Symbol("Comlink.thrown"),it=e=>typeof e=="object"&&e!==null||typeof e=="function",Yt={canHandle:e=>it(e)&&e[st],serialize(e){let{port1:t,port2:n}=new MessageChannel;return ye(e,t),[n,[n]]},deserialize(e){return e.start(),Jt(e)}},Qt={canHandle:e=>it(e)&&pe in e,serialize({value:e}){let t;return e instanceof Error?t={isError:!0,value:{message:e.message,name:e.name,stack:e.stack}}:t={isError:!1,value:e},[t,[]]},deserialize(e){throw e.isError?Object.assign(new Error(e.value.message),e.value):e.value}},at=new Map([["proxy",Yt],["throw",Qt]]);function Xt(e,t){for(let n of e)if(t===n||n==="*"||n instanceof RegExp&&n.test(t))return!0;return!1}function ye(e,t=globalThis,n=["*"]){t.addEventListener("message",function s(a){if(!a||!a.data)return;if(!Xt(n,a.origin)){console.warn(`Invalid origin \'${a.origin}\' for comlink proxy`);return}let{id:i,type:r,path:u}=Object.assign({path:[]},a.data),o=(a.data.argumentList||[]).map(j),c;try{let p=u.slice(0,-1).reduce((y,l)=>y[l],e),d=u.reduce((y,l)=>y[l],e);switch(r){case"GET":c=d;break;case"SET":p[u.slice(-1)[0]]=j(a.data.value),c=!0;break;case"APPLY":c=d.apply(p,o);break;case"CONSTRUCT":{let y=new d(...o);c=rn(y)}break;case"ENDPOINT":{let{port1:y,port2:l}=new MessageChannel;ye(e,l),c=Me(y,[y])}break;case"RELEASE":c=void 0;break;default:return}}catch(p){c={value:p,[pe]:0}}Promise.resolve(c).catch(p=>({value:p,[pe]:0})).then(p=>{let[d,y]=be(p);t.postMessage(Object.assign(Object.assign({},d),{id:i}),y),r==="RELEASE"&&(t.removeEventListener("message",s),ut(t),Ie in e&&typeof e[Ie]=="function"&&e[Ie]())}).catch(p=>{let[d,y]=be({value:new TypeError("Unserializable return value"),[pe]:0});t.postMessage(Object.assign(Object.assign({},d),{id:i}),y)})}),t.start&&t.start()}function Zt(e){return e.constructor.name==="MessagePort"}function ut(e){Zt(e)&&e.close()}function Jt(e,t){let n=new Map;return e.addEventListener("message",function(a){let{data:i}=a;if(!i||!i.id)return;let r=n.get(i.id);if(r)try{r(i)}finally{n.delete(i.id)}}),Ce(e,n,[],t)}function me(e){if(e)throw new Error("Proxy has been released and is not useable")}function ct(e){return K(e,new Map,{type:"RELEASE"}).then(()=>{ut(e)})}var de=new WeakMap,he="FinalizationRegistry"in globalThis&&new FinalizationRegistry(e=>{let t=(de.get(e)||0)-1;de.set(e,t),t===0&&ct(e)});function en(e,t){let n=(de.get(t)||0)+1;de.set(t,n),he&&he.register(e,t,e)}function tn(e){he&&he.unregister(e)}function Ce(e,t,n=[],s=function(){}){let a=!1,i=new Proxy(s,{get(r,u){if(me(a),u===Kt)return()=>{tn(i),ct(e),t.clear(),a=!0};if(u==="then"){if(n.length===0)return{then:()=>i};let o=K(e,t,{type:"GET",path:n.map(c=>c.toString())}).then(j);return o.then.bind(o)}return Ce(e,t,[...n,u])},set(r,u,o){me(a);let[c,p]=be(o);return K(e,t,{type:"SET",path:[...n,u].map(d=>d.toString()),value:c},p).then(j)},apply(r,u,o){me(a);let c=n[n.length-1];if(c===zt)return K(e,t,{type:"ENDPOINT"}).then(j);if(c==="bind")return Ce(e,t,n.slice(0,-1));let[p,d]=ot(o);return K(e,t,{type:"APPLY",path:n.map(y=>y.toString()),argumentList:p},d).then(j)},construct(r,u){me(a);let[o,c]=ot(u);return K(e,t,{type:"CONSTRUCT",path:n.map(p=>p.toString()),argumentList:o},c).then(j)}});return en(i,e),i}function nn(e){return Array.prototype.concat.apply([],e)}function ot(e){let t=e.map(be);return[t.map(n=>n[0]),nn(t.map(n=>n[1]))]}var lt=new WeakMap;function Me(e,t){return lt.set(e,t),e}function rn(e){return Object.assign(e,{[st]:!0})}function be(e){for(let[t,n]of at)if(n.canHandle(e)){let[s,a]=n.serialize(e);return[{type:"HANDLER",name:t,value:s},a]}return[{type:"RAW",value:e},lt.get(e)||[]]}function j(e){switch(e.type){case"HANDLER":return at.get(e.name).deserialize(e.value);case"RAW":return e.value}}function K(e,t,n,s){return new Promise(a=>{let i=on();t.set(i,a),e.start&&e.start(),e.postMessage(Object.assign({id:i},n),s)})}function on(){return new Array(4).fill(0).map(()=>Math.floor(Math.random()*Number.MAX_SAFE_INTEGER).toString(16)).join("-")}var C=e=>e==="i32"||e==="u32";var G=e=>"language"in e;function T(e){switch(e.op){case"param":case"local":case"call":case"convert":case"bits":return e.type;case"true":case"false":case"lt":case"gt":case"equals":case"and":case"or":case"not":return"bool";case"outer":return"num";case"checked":return T(e.value);default:return e.type??"num"}}var ge=class extends Error{constructor(n,s,a={}){super(s);this.code=n;this.place=a;this.name="ComputeError"}};var Y={i32:127,i64:126,f32:125,f64:124},Se={num:"f64",f32:"f32",i32:"i32",u32:"i32",bool:"i32"},Q=(e,t)=>`(${e.join(", ")}) -> ${t||"nothing"}`,P=e=>e!==void 0&&"items"in e;function w(e,t){return new ge("COMPILE",t===void 0?e:`Line ${t}: ${e}`,t===void 0?{}:{line:t})}var xe=new Map;function ne(e,t,n){n.split(" ").forEach((s,a)=>xe.set(t+s,[e+a]))}for(let[e,t,n]of[["i32",69,103],["i64",80,121]])ne(t,`${e}.`,"eqz eq ne lt_s lt_u gt_s gt_u le_s le_u ge_s ge_u"),ne(n,`${e}.`,"clz ctz popcnt add sub mul div_s div_u rem_s rem_u and or xor shl shr_s shr_u rotl rotr");for(let[e,t,n]of[["f32",91,139],["f64",97,153]])ne(t,`${e}.`,"eq ne lt gt le ge"),ne(n,`${e}.`,"abs neg ceil floor trunc nearest sqrt add sub mul div min max copysign");ne(167,"","i32.wrap_i64 i32.trunc_f32_s i32.trunc_f32_u i32.trunc_f64_s i32.trunc_f64_u i64.extend_i32_s i64.extend_i32_u i64.trunc_f32_s i64.trunc_f32_u i64.trunc_f64_s i64.trunc_f64_u f32.convert_i32_s f32.convert_i32_u f32.convert_i64_s f32.convert_i64_u f32.demote_f64 f64.convert_i32_s f64.convert_i32_u f64.convert_i64_s f64.convert_i64_u f64.promote_f32 i32.reinterpret_f32 i64.reinterpret_f64 f32.reinterpret_i32 f64.reinterpret_i64 i32.extend8_s i32.extend16_s i64.extend8_s i64.extend16_s i64.extend32_s");["i32","i64"].forEach((e,t)=>["f32_s","f32_u","f64_s","f64_u"].forEach((n,s)=>xe.set(`${e}.trunc_sat_${n}`,[252,t*4+s])));for(let[e,t]of[["unreachable",0],["nop",1],["return",15],["drop",26],["select",27]])xe.set(e,[t]);var ft={br:12,br_if:13,call:16,"local.get":32,"local.set":33,"local.tee":34},ve={block:2,loop:3,if:4},mt=5,sn=11,an=64,un=14,cn=500;function pt(e){let t=ln(e),[n]=t;t.length===1&&P(n)&&R(n.items[0])==="module"&&(t=n.items.slice(1));let s=t.map(i=>{if(!P(i)||R(i.items[0])!=="func"){let r=P(i)?R(i.items[0])??"(":i.text;throw w(`Only (func \\u2026) can stand here, not ${r}.`,i.line)}return fn(i)}),a=ht(s.map(({made:i})=>i),"function");for(let{made:i,body:r,locals:u}of s)new Pe(i,u,a).run(r);return s.map(({made:i})=>i)}function ln(e){let t=[],n=[],s=1,a=/\\(;|;;[^\\n]*|[()]|"(?:[^"\\\\\\n]|\\\\.)*"|\\n|[^\\S\\n]+|[^\\s()";]+|./gu;for(let r=a.exec(e);r;r=a.exec(e)){let[u]=r;if(u===`\n`)s++;else if(u==="(;"){let o=s,c=1;for(;c>0;){let p=/\\(;|;\\)|\\n/gu;p.lastIndex=a.lastIndex;let d=p.exec(e);if(!d)throw w("This comment has no end.",o);d[0]===`\n`?s++:c+=d[0]==="(;"?1:-1,a.lastIndex=p.lastIndex}}else if(u==="("){let o={items:[],line:s};if((n.at(-1)?.items??t).push(o),n.push(o),n.length>cn)throw w("The brackets are nested too deeply.",s)}else if(u===")"){if(!n.pop())throw w("This ) has no (.",s)}else/^(?:\\s|;;)/u.test(u)||(n.at(-1)?.items??t).push({text:u,line:s})}let i=n.at(-1);if(i)throw w("This ( has no ).",i.line);return t}var R=e=>e&&"text"in e?e.text:void 0;function dt(e){let t=R(e);if(t!==void 0&&Object.hasOwn(Y,t))return t;throw w(`A type must be i32, i64, f32 or f64, not ${t??"("}.`,e.line)}function ht(e,t){let n=new Map;return e.forEach(({name:s,line:a},i)=>{if(s!==void 0){if(n.has(s))throw w(`There are two of the ${t} ${s}.`,a);n.set(s,i)}}),n}function fn({items:e,line:t}){let n=e.slice(1),s={name:void 0,line:t,params:[],results:[],locals:[],code:[],lines:[]};R(n[0])?.startsWith("$")&&(s.name=R(n.shift()));let a=[],i=["export","param","result","local"],r=0;for(;P(n[0]);n.shift()){let[u,...o]=n[0].items,c=i.indexOf(R(u)??"");if(c<0)break;if(c<r)throw w(`(${i[c]} \\u2026) must come before (${i[r]} \\u2026).`,n[0].line);if(r=c,c===0)continue;let p=c!==2&&R(o[0])?.startsWith("$")?R(o.shift()):void 0;if(p!==void 0&&o.length!==1)throw w(`${p} needs one type.`,n[0].line);let d=o.map(dt);(c===1?s.params:c===2?s.results:s.locals).push(...d),c!==2&&a.push(...d.map(()=>({name:p,line:n[0].line})))}return{made:s,body:n,locals:ht(a,"local variable")}}var Pe=class{constructor(t,n,s){this.made=t;this.locals=n;this.functions=s;this.labels=[];this.items=[];this.at=0}run(t){this.sequence(t,this.made.line)}emit(t,...n){this.made.lines.push({at:this.made.code.length,line:t});for(let s of n)this.made.code.push(s)}sequence(t,n){let s=[this.items,this.at];[this.items,this.at]=[t,0];let a=[];for(;this.at<t.length;){let r=t[this.at++];if(P(r)){this.folded(r);continue}let{text:u}=r;if(Object.hasOwn(ve,u))this.begin(r),a.push({line:r.line,canElse:u==="if"});else if(u==="else"||u==="end"){let o=a.at(-1);if(!o||u==="else"&&!o.canElse)throw w(`This ${u} belongs to no block.`,r.line);if(R(t[this.at])?.startsWith("$")&&R(t[this.at++])!==this.labels.at(-1))throw w(`This ${u} names another block.`,r.line);u==="else"?(o.canElse=!1,this.emit(r.line,mt)):(a.pop(),this.finish(r.line))}else this.plain(r,[])}let i=a.at(-1);if(i)throw w("This block has no end.",i.line??n);[this.items,this.at]=s}begin(t){this.labels.push(R(this.items[this.at])?.startsWith("$")?R(this.items[this.at++]):void 0);let n=an,s=this.items[this.at];if(P(s)&&R(s.items[0])==="result"){if(s.items.length!==2)throw w("A block has one result at most.",s.line);n=Y[dt(s.items[1])],this.at++}this.emit(t.line,ve[t.text],n)}finish(t){this.labels.pop(),this.emit(t,sn)}folded(t){let[n,...s]=t.items;if(!n||P(n))throw w("An instruction must stand after (.",t.line);if(!Object.hasOwn(ve,n.text)){let i=s.filter(P),r=s.findIndex(P);if(r>=0&&s.slice(r).some(u=>!P(u)))throw w(`What ${n.text} works on must be in brackets.`,t.line);this.plain(n,i,s.filter(u=>!P(u)));return}let a=[this.items,this.at];if([this.items,this.at]=[s,0],n.text!=="if")this.begin(n),this.sequence(s.slice(this.at),t.line);else{let i=(p,d)=>P(p)&&R(p.items[0])===d,r=s.findIndex(p=>i(p,"then"));if(r<0)throw w("This if has no (then \\u2026).",t.line);let u=R(s[0])?.startsWith("$")?1:0,o=u+(s[u]&&i(s[u],"result")?1:0);this.sequence(s.slice(o,r),t.line),this.begin(n);let c=s[r+1];if(s.length>r+2||c&&!i(c,"else"))throw w("After (then \\u2026) there can only be one (else \\u2026).",t.line);this.sequence(s[r].items.slice(1),t.line),c&&(this.emit(c.line,mt),this.sequence(c.items.slice(1),c.line))}this.finish(t.line),[this.items,this.at]=a}plain({text:t,line:n},s,a){let i=()=>{let o=a?a.shift():this.items[this.at++];if(!o||P(o))throw w(`Something is missing after ${t}.`,n);return o},r,u=xe.get(t);if(u)r=u;else if(Object.hasOwn(ft,t))r=[ft[t],...ke(this.index(t,i()))];else if(t==="br_table"){let o=p=>/^(?:\\$|\\d)/u.test(R(p)??""),c=[this.index("br",i())];for(;o(a?a[0]:this.items[this.at]);)c.push(this.index("br",i()));r=[un,...ke(c.length-1),...c.flatMap(ke)]}else if(/^[if](?:32|64)\\.const$/u.test(t))r=mn(t.slice(0,3),i());else throw w(`${t} cannot be used here.`,n);if(a?.length)throw w(`${a[0].text} cannot stand after ${t}.`,n);for(let o of s)this.folded(o);this.emit(n,...r)}index(t,{text:n,line:s}){if(/^\\d+$/u.test(n))return Number(n)>>>0;let a=t==="call"?this.functions.get(n):t.startsWith("local")?this.locals.get(n):this.labels.includes(n)?this.labels.length-1-this.labels.lastIndexOf(n):void 0;if(a===void 0)throw w(`There is no ${n} here.`,s);return a}};function mn(e,{text:t,line:n}){let s=t.replace(/(?<=[\\da-f])_(?=[\\da-f])/giu,""),a=()=>w(`${t} is not a number of the type ${e}.`,n);if(e==="i32"||e==="i64"){let c=/^([+-]?)(\\d+|0x[\\da-f]+)$/iu.exec(s);if(!c)throw a();let p=e==="i32"?32:64,d=BigInt(c[2])*(c[1]==="-"?-1n:1n);if(d<-(1n<<BigInt(p-1))||d>=1n<<BigInt(p))throw a();return[e==="i32"?65:66,...pn(BigInt.asIntN(p,d))]}let i=/^([+-]?)(inf|nan)$/u.exec(s);if(!i&&!/^[+-]?(?:\\d+\\.?\\d*(?:e[+-]?\\d+)?|0x[\\da-f]+)$/iu.test(s))throw a();let r=i?i[2]==="inf"?1/0:NaN:Number(s.replace(/^[+-]/u,"")),u=s.startsWith("-")?-r:r,o=e==="f32"?new Uint8Array(Float32Array.of(u).buffer):new Uint8Array(Float64Array.of(u).buffer);if(!i&&!Number.isFinite(e==="f32"?Math.fround(u):u))throw a();return[e==="f32"?67:68,...o]}function ke(e){let t=[];do{let n=e&127;e>>>=7,t.push(e?n|128:n)}while(e);return t}function pn(e){let t=[];for(;;){let n=Number(e&127n);if(e>>=7n,e===(n&64?-1n:0n))return[...t,n];t.push(n|128)}}var yt={num:"f32",f32:"f32",i32:"i32",u32:"u32",bool:"bool"},bt="compute_";function gt(e){let t=dn(e),n=o=>t[o]?.text;t.forEach(({text:o,line:c},p)=>{if(o==="@")throw w("Attributes (@\\u2026) cannot be used here.",c);if(["enable","requires","diagnostic","override"].includes(o))throw w(`${o} cannot be used here.`,c);if(o.startsWith(bt))throw w(`Names cannot begin with ${bt}.`,c);if(o==="var"&&n(p+1)==="<"&&!["private","function"].includes(n(p+2)??""))throw w(`Memory of the kind ${n(p+2)} cannot be used here.`,c)});let s=t.findIndex(({text:o},c)=>o==="fn"&&n(c+1)==="kernel");if(s<0)throw w("There is no fn kernel.");let a=t.findIndex(({text:o},c)=>c>s&&o==="{");if(a<0)throw w("This fn has no {.",t[s].line);let i=t.findIndex(({text:o},c)=>c>s&&o===")"),r=(o,c)=>t.slice(o,c).map(p=>p.text);return{params:r(s+3,i).join(" ").split(",").map(o=>o.split(":")[1]?.trim()??"").filter(Boolean),result:n(i+1)==="->"?r(i+2,a).join(""):""}}function dn(e){let t=[],n=1,s=/\\/\\*|\\/\\/[^\\n]*|\\n|[^\\S\\n]+|[\\p{L}_][\\p{L}\\p{N}_]*|[\\d.][\\w.]*|->|./gu;for(let a=s.exec(e);a;a=s.exec(e)){let[i]=a;if(i===`\n`)n++;else if(i==="/*"){let r=n;for(let u=1;u>0;){let o=/\\/\\*|\\*\\/|\\n/gu;o.lastIndex=s.lastIndex;let c=o.exec(e);if(!c)throw w("This comment has no end.",r);c[0]===`\n`?n++:u+=c[0]==="/*"?1:-1,s.lastIndex=o.lastIndex}}else/^(?:\\s|\\/\\/)/u.test(i)||t.push({text:i,line:n})}return t}var Oe=64,hn=`\nstruct compute_Span { start: u32, count: u32 }\n@group(0) @binding(0) var<uniform> compute_span: compute_Span;\n@group(0) @binding(1) var<storage, read> compute_args: array<u32>;\n@group(0) @binding(2) var<storage, read> compute_items: array<u32>;\n@group(0) @binding(3) var<storage, read_write> compute_results: array<u32>;\n@group(0) @binding(4) var<storage, read_write> compute_fault: atomic<u32>;\nvar<private> compute_failed: bool;\nfn compute_stop() { compute_failed = true; }\n`,bn=`\nfn ok(x: f32) -> f32 { if ((bitcast<u32>(x) & 0x7f800000u) == 0x7f800000u) { compute_stop(); } return x; }\nfn whole(x: f32) -> f32 { if (floor(ok(x)) != x) { compute_stop(); } return x; }\n// A constant that went through a function is no constant any more, so sums of them are not worked out early.\nfn k(x: f32) -> f32 { return x; }\nfn ki(x: i32) -> i32 { return x; }\nfn ku(x: u32) -> u32 { return x; }\nfn lt(a: f32, b: f32) -> bool { return ok(a) < ok(b); }\nfn gt(a: f32, b: f32) -> bool { return ok(a) > ok(b); }\nfn equals(a: f32, b: f32) -> bool { return ok(a) == ok(b); }\n// A quotient may be a little off, which matters before rounding down. If a whole one fits, it is the right one.\nfn divide(a: f32, b: f32) -> f32 {\n  if (ok(b) == 0f) { compute_stop(); return 0f; }\n  let q = a / b;\n  let near = round(q);\n  return select(q, near, near * b == a);\n}\nfn modulo(a: f32, b: f32) -> f32 {\n  var rest = ok(a) - b * floor(divide(a, b));\n  if (b > 0f) {\n    if (rest < 0f) { rest += b; }\n    if (rest >= b) { rest -= b; }\n  } else {\n    if (rest > 0f) { rest += b; }\n    if (rest <= b) { rest -= b; }\n  }\n  return rest;\n}\nfn moduloi(a: i32, b: i32) -> i32 {\n  if (b == 0) { compute_stop(); return 0; }\n  let rest = a % b;\n  return select(rest, rest + b, rest != 0 && (rest ^ b) < 0);\n}\nfn modulou(a: u32, b: u32) -> u32 { if (b == 0u) { compute_stop(); return 0u; } return a % b; }\n// Cuts off the fraction and wraps around. A number this large is a multiple of 256, so nothing is rounded.\nfn integer(x: f32) -> i32 {\n  let cut = trunc(ok(x));\n  if (abs(cut) < 2147483648f) { return i32(cut); }\n  return bitcast<i32>(u32(cut - floor(cut * 2.3283064365386963e-10f) * 4294967296f));\n}\nfn halves(x: f32) -> f32 { let low = floor(ok(x)); return select(low, low + 1f, x - low >= 0.5f); }\nfn root(x: f32) -> f32 { if (ok(x) < 0f) { compute_stop(); return 0f; } return sqrt(x); }\nfn ln(x: f32) -> f32 { if (ok(x) <= 0f) { compute_stop(); return 0f; } return log(x); }\n// Sine of x degrees and some quarter turns, exact at every quarter.\nfn wave(x: f32, quarters: f32) -> f32 {\n  let q = round(ok(x) / 90f);\n  let rest = (x - q * 90f) * 0.017453292f;\n  let turn = q + quarters - 4f * floor((q + quarters) * 0.25f);\n  let size = select(sin(rest), cos(rest), turn == 1f || turn == 3f);\n  return select(size, -size, turn >= 2f);\n}\nfn unit(x: f32) -> f32 { if (abs(ok(x)) > 1f) { compute_stop(); return 0f; } return x; }\n`,yn={abs:e=>`abs(${e})`,floor:e=>`floor(ok(${e}))`,ceiling:e=>`ceil(ok(${e}))`,round:e=>`halves(${e})`,sqrt:e=>`root(${e})`,sin:e=>`wave(${e}, 0f)`,cos:e=>`wave(${e}, 1f)`,tan:e=>`divide(wave(${e}, 0f), wave(${e}, 1f))`,asin:e=>`(asin(unit(${e})) * 57.29578f)`,acos:e=>`(acos(unit(${e})) * 57.29578f)`,atan:e=>`(atan(ok(${e})) * 57.29578f)`,ln:e=>`ln(${e})`,log:e=>`(ln(${e}) * 0.4342945f)`,"e ^":e=>`ok(exp(ok(${e})))`,"10 ^":e=>`ok(pow(10f, ok(${e})))`},gn={lt:"<",gt:">",equals:"=="},xn={and:"&",or:"|",xor:"^"},wn={add:"+",subtract:"-",multiply:"*"},xt="if (compute_failed) { break; }",O=e=>yt[e],En=e=>`${O(e)}()`;function Et({program:e,bindings:t}){let n=t.map((a,i)=>{let r=e.params[i].type;if(a==="index")return`${O(r)}(compute_span.start + id.x)`;let u=a==="item"?"compute_items[id.x]":`compute_args[${a.arg}]`;return r==="bool"?`(${u} != 0u)`:`bitcast<${O(r)}>(${u})`}),s=t.filter(a=>typeof a=="object").length;return`${G(e)?_n(e):`${bn}\n${e.functions.map((a,i)=>wt(`f${i}`,a,s)).join(`\n`)}\n${wt("kernel",e,s)}`}\n${hn}\n@compute @workgroup_size(${Oe})\nfn compute_main(@builtin(global_invocation_id) id: vec3<u32>) {\n  if (id.x >= compute_span.count) { return; }\n  let result = kernel(${n.join(", ")});\n  let bits = ${e.result==="bool"?"u32(result)":"bitcast<u32>(result)"};\n  compute_results[id.x] = bits;${O(e.result)==="f32"?`\n  if ((bits & 0x7f800000u) == 0x7f800000u) { compute_stop(); }`:""}\n  if (compute_failed) { atomicMin(&compute_fault, id.x); }\n}\n`}function _n({source:e,params:t,result:n}){let s=gt(e),a=Q(s.params,s.result),i=Q(t.map(({type:r})=>O(r)),O(n));if(a!==i)throw w(`kernel is ${a}, but the definition of the function needs ${i}.`);return e}function wt(e,{params:t,locals:n,result:s,body:a},i){let r=0,u=l=>["num","f32"].includes(T(l))?`ok(${o(l)})`:o(l);function o(l){switch(l.op){case"const":return C(T(l))?`${l.type==="i32"?"ki(i32":"ku(u32"}(${l.value}))`:`k(${Tn(l.value)})`;case"true":case"false":return l.op;case"param":return`p${l.index}`;case"local":return`v${l.index}`;case"outer":return`bitcast<f32>(compute_args[${i+l.index}])`;case"number":return`${O(T(l))}(${o(l.value)})`;case"convert":return c(l.value,l.type);case"bits":return p(l);case"checked":return`${l.whole?"whole":"ok"}(${o(l.value)})`;case"call":return`f${l.index}(${l.args.map(o).join(", ")})`;case"not":return`!(${o(l.value)})`;case"and":return`(${o(l.left)} & ${o(l.right)})`;case"or":return`(${o(l.left)} | ${o(l.right)})`;case"add":case"subtract":case"multiply":return`(${o(l.left)} ${wn[l.op]} ${o(l.right)})`;case"divide":return`divide(${o(l.left)}, ${o(l.right)})`;case"mod":return`modulo${T(l)==="i32"?"i":T(l)==="u32"?"u":""}(${o(l.left)}, ${o(l.right)})`;case"math":return C(T(l))?`abs(${o(l.value)})`:yn[l.name](o(l.value));case"lt":case"gt":case"equals":return C(T(l.left))?`(${o(l.left)} ${gn[l.op]} ${o(l.right)})`:`${l.op}(${o(l.left)}, ${o(l.right)})`}}function c(l,g){let _=T(l),h=o(l);return O(_)===O(g)?h:g==="num"||g==="f32"?`f32(${h})`:C(_)?`bitcast<${g}>(${h})`:g==="i32"?`integer(${h})`:`bitcast<u32>(integer(${h}))`}function p({name:l,type:g,left:_,right:h}){if(l==="left"||l==="right"){let k=g==="i32"?`bitcast<u32>(${o(h)})`:o(h);return`(${o(_)} ${l==="left"?"<<":">>"} (${k} & 31u))`}return`(${o(_)} ${xn[l]} ${o(h)})`}let d=l=>l.map(y).join(`\n`);function y(l){switch(l.op){case"set":return`v${l.index} = ${o(l.value)};`;case"if":return`if (${o(l.condition)}) {\n${d(l.then)}\n} else {\n${d(l.otherwise)}\n}`;case"until":return`loop {\nif (${o(l.condition)}) { break; }\n${xt}\n${d(l.body)}\n}`;case"repeat":{let g=`r${r++}`;return`var ${g} = u32(max(0f, halves(${o(l.times)})));\nloop {\nif (${g} == 0u) { break; }\n${xt}\n${g} -= 1u;\n${d(l.body)}\n}`}case"return":return`return ${u(l.value)};`}}return`fn ${e}(${t.map(({type:l},g)=>`p${g}: ${O(l)}`).join(", ")}) -> ${O(s)} {\n${n.map((l,g)=>`var v${g}: ${O(l)};`).join(`\n`)}\n${d(a)}\nreturn ${En(s)};\n}`}var Tn=e=>`${Math.fround(e)}f`;var N=class extends Error{constructor(n,s){super(s);this.code=n}},_t=4294967295,we=4,X;function $n(){X??(X=An().then(t=>(t.lost.then(()=>Fe(e)),t),t=>{throw Fe(e),t}));let e=X;return X}function Fe(e){X===e&&(X=void 0)}async function An(){let t=await globalThis.navigator?.gpu?.requestAdapter({powerPreference:"high-performance"});if(!t)throw new N("UNAVAILABLE","WebGPU cannot be used here.");try{return await t.requestDevice()}catch(n){throw new N("UNAVAILABLE",`WebGPU cannot be used here: ${Ne(n)}`)}}function $t(e){let t=Et(e),n,s=async a=>{if(a.count===0)return{values:new Float64Array(0)};let i=await $n();try{return n?.device!==i&&(n=await Rn(i,t,G(e.program)?e.program.source.split(`\n`).length:0)),await Cn(n,e,a)}catch(r){throw await vn(i)?new N("DEVICE_LOST","The GPU was lost in the middle of the task. Starting it again may work."):r instanceof N?r:new N("UNAVAILABLE",`WebGPU failed: ${Ne(r)}`)}};return(a,i)=>i===void 0?s(a):In(i,s(a))}async function Rn(e,t,n){let s=e.createBindGroupLayout({entries:["uniform","read-only-storage","read-only-storage","storage","storage"].map((i,r)=>({binding:r,visibility:GPUShaderStage.COMPUTE,buffer:{type:i}}))}),a=e.createShaderModule({code:t});try{let i=await e.createComputePipelineAsync({layout:e.createPipelineLayout({bindGroupLayouts:[s]}),compute:{module:a,entryPoint:"compute_main"}});return{device:e,layout:s,pipeline:i}}catch(i){let{messages:r}=await a.getCompilationInfo(),u=r.find(({type:o})=>o==="error");throw new N("COMPILE",`${u&&u.lineNum<=n?`Line ${u.lineNum}`:"The GPU does not take the function"}: ${u?.message??Ne(i)}`)}}async function In(e,t){let n=X,s,a=new Promise((i,r)=>{s=setTimeout(()=>{Fe(n),n?.then(u=>u.destroy(),()=>{}),r(new N("TIMEOUT","The GPU did not finish in time."))},e)});try{return await Promise.race([t,a])}finally{clearTimeout(s)}}async function Cn({device:e,layout:t,pipeline:n},s,{start:a,count:i,items:r,args:u,outer:o}){let c=[],p=(_,h)=>{let k=typeof h=="number"?h:Math.max(4,h.byteLength),x=e.createBuffer({size:k,usage:_|GPUBufferUsage.COPY_DST});return c.push(x),typeof h!="number"&&e.queue.writeBuffer(x,0,h),x},{STORAGE:d,UNIFORM:y,COPY_SRC:l,MAP_READ:g}=GPUBufferUsage;try{e.pushErrorScope("validation"),e.pushErrorScope("out-of-memory");let{program:{params:_,result:h},bindings:k}=s,x=_[k.indexOf("item")]?.type,A=x?Tt(r??Array.from({length:i},(F,te)=>a+te),()=>x):new Uint32Array(0),ce=_.filter((F,te)=>typeof k[te]=="object").map(({type:F})=>F),f=p(d|l,i*4),E=p(d|l,Uint32Array.of(_t)),M=p(g,we+i*4),Dt=[p(y,Uint32Array.of(a,i)),p(d,Tt([...u,...o],F=>ce[F]??"num")),p(d,A),f,E],le=e.createCommandEncoder(),fe=le.beginComputePass();fe.setPipeline(n),fe.setBindGroup(0,e.createBindGroup({layout:t,entries:Dt.map((F,te)=>({binding:te,resource:{buffer:F}}))})),fe.dispatchWorkgroups(Math.ceil(i/Oe)),fe.end(),le.copyBufferToBuffer(E,0,M,0,we),le.copyBufferToBuffer(f,0,M,we,i*4),e.queue.submit([le.finish()]);let[jt,...Ht]=await Promise.all([M.mapAsync(GPUMapMode.READ).then(()=>{},F=>F),e.popErrorScope(),e.popErrorScope()]),tt=Ht.find(F=>F)??jt;if(tt)throw new Error(tt.message);let nt=M.getMappedRange(),[rt]=new Uint32Array(nt,0,1);return rt!==_t?{fault:a+rt}:{values:Float64Array.from(new Mn[h](nt,we,i))}}finally{for(let _ of c)_.destroy()}}var Mn={num:Float32Array,f32:Float32Array,i32:Int32Array,u32:Uint32Array,bool:Uint32Array};function Tt(e,t){let n=new Uint32Array(e.length),s={num:new Float32Array(n.buffer),i32:new Int32Array(n.buffer),u32:n};for(let a=0;a<e.length;a++){let i=t(a);s[i==="f32"?"num":i==="bool"?"u32":i][a]=e[a]}return n}function vn(e){return Promise.race([e.lost.then(()=>!0),new Promise(t=>{setTimeout(()=>t(!1),100)})])}var Ne=e=>e instanceof Error?e.message:String(e);function Z(e,t){let n=e%t;return n/t<0?n+t:n}var Le=e=>Math.PI*e/180,Ue=e=>Math.round(e*1e10)/1e10,Ee={abs:Math.abs,floor:Math.floor,ceiling:Math.ceil,sqrt:Math.sqrt,round:Math.round,sin:e=>Ue(Math.sin(Le(e))),cos:e=>Ue(Math.cos(Le(e))),tan:e=>{let t=e%360;return t===90||t===-270?1/0:t===-90||t===270?-1/0:Ue(Math.tan(Le(t)))},asin:e=>Math.asin(e)*180/Math.PI,acos:e=>Math.acos(e)*180/Math.PI,atan:e=>Math.atan(e)*180/Math.PI,ln:Math.log,log:e=>Math.log(e)/Math.LN10,"e ^":Math.exp,"10 ^":e=>Math.pow(10,e)},L={num:e=>e,f32:Math.fround,i32:e=>e|0,u32:e=>e>>>0};function At(e,t,n,s){switch(e){case"and":return L[t](n&s);case"or":return L[t](n|s);case"xor":return L[t](n^s);case"left":return L[t](n<<s);case"right":return t==="i32"?n>>s:n>>>s}}function It({program:e,bindings:t}){let n={outer:[],functions:[]};for(let i of e.functions)n.functions.push(Rt(i,n));let s=Rt(e,n),a=[];return({start:i,count:r,items:u,args:o,outer:c})=>{let p=new Float64Array(r);n.outer=c;for(let d=0;d<r;d++){t.forEach((y,l)=>{a[l]=y==="index"?i+d:y==="item"?u?u[d]:i+d:o[y.arg]});try{p[d]=s(a)}catch(y){if(y===_e)return{fault:i+d};throw y}}return{values:p}}}var _e=Symbol("A number that cannot be used"),$=e=>e!==e?0:e;function Be(e){if(e!==e)throw _e;return e}function Ct(e){if(!Number.isFinite(e))throw _e;return e}function kn(e){if(!Number.isInteger(e))throw _e;return e}function Rt({params:e,locals:t,body:n},s){let a=new Float64Array(e.length+t.length),i=re(n,e.length,s);return r=>(a.set(r),a.fill(0,e.length),Ct(i(a)))}function re(e,t,n){let s=e.map(a=>Pn(a,t,n));return a=>{for(let i of s){let r=i(a);if(r!==void 0)return r}}}function Pn(e,t,n){let s=a=>Mt(a,t,n);switch(e.op){case"set":{let a=s(e.value),i=t+e.index;return r=>{r[i]=a(r)}}case"if":{let a=s(e.condition),i=re(e.then,t,n),r=re(e.otherwise,t,n);return u=>a(u)?i(u):r(u)}case"until":{let a=s(e.condition),i=re(e.body,t,n);return r=>{for(;!a(r);){let u=i(r);if(u!==void 0)return u}}}case"repeat":{let a=s(e.times),i=re(e.body,t,n);return r=>{for(let u=$(a(r));u>=.5;u--){let o=i(r);if(o!==void 0)return o}}}case"return":return s(e.value)}}function Mt(e,t,n){let s=r=>Mt(r,t,n);switch(e.op){case"const":{let{value:r}=e;return()=>r}case"true":return()=>1;case"false":return()=>0;case"param":{let{index:r}=e;return u=>u[r]}case"local":{let r=t+e.index;return u=>u[r]}case"number":return s(e.value);case"convert":{let r=s(e.value),u=L[e.type];return o=>u(r(o))}case"outer":{let{index:r}=e;return()=>n.outer[r]}case"checked":{let r=s(e.value);return e.whole?u=>kn(r(u)):u=>Ct(r(u))}case"call":{let r=n.functions[e.index],u=e.args.map(s);return o=>r(u.map(c=>c(o)))}case"not":{let r=s(e.value);return u=>r(u)^1}case"math":{let r=s(e.value),u=Ee[e.name],o=L[e.type??"num"];return c=>o(u($(r(c))))}}let a=s(e.left),i=s(e.right);if(e.op==="bits"){let{name:r,type:u}=e;return o=>At(r,u,a(o),i(o))}if("type"in e&&e.type){let r=L[e.type],u=C(e.type);switch(e.op){case"add":return o=>r($(a(o))+$(i(o)));case"subtract":return o=>r($(a(o))-$(i(o)));case"multiply":return u?o=>r(Math.imul(a(o),i(o))):o=>r($(a(o))*$(i(o)));case"divide":return o=>r($(a(o))/$(i(o)));case"mod":return u?o=>r(Be(Z(a(o),i(o)))):o=>r(Z($(a(o)),$(i(o))))}}switch(e.op){case"add":return r=>$(a(r))+$(i(r));case"subtract":return r=>$(a(r))-$(i(r));case"multiply":return r=>$(a(r))*$(i(r));case"divide":return r=>$(a(r))/$(i(r));case"mod":return r=>Z($(a(r)),$(i(r)));case"lt":return r=>We(a(r),i(r),(u,o)=>u<o);case"gt":return r=>We(a(r),i(r),(u,o)=>u>o);case"equals":return r=>We(a(r),i(r),(u,o)=>u===o);case"and":return r=>a(r)&i(r);case"or":return r=>a(r)|i(r)}}function We(e,t,n){return Be(e),Be(t),n(e,t)?1:0}var v=124,Lt=125,q=127,S=64,b=32,V=33,W=34,ie=16,I=11,Sn=15,z=0,Ve=2,De=3,D=4,vt=5,je=12,He=13,oe=27,B=65,kt=69,On=78,Xe=106,ze=113,Ke=114,Ut=97,ae=98,Wt=99,Fn=100,Pt=102,Ze=160,ue=161,Nn=166,Ae=183,qe={abs:153,ceiling:155,floor:156,sqrt:159},Ln={add:Ze,subtract:ue,multiply:162,divide:163},St={lt:Wt,gt:Fn,equals:Ut},Un=187,Wn=182,Bn=91,Ot=92,Ft={abs:139,ceiling:141,floor:142,sqrt:145},Nt={add:146,subtract:147,multiply:148,divide:149},qn=71,Ye=72,Bt=107,qt=115,Gn=111,Vn=112,Dn={add:Xe,subtract:Bt,multiply:108},jn={i32:{lt:Ye,gt:74,equals:70},u32:{lt:73,gt:75,equals:70}},Hn={and:ze,or:Ke,xor:qt,left:116},zn=153,Re=170,Kn=171,Yn=184,J={num:[],f32:[Un],i32:[Ae],u32:[Yn],bool:[Ae]},ee={num:[],f32:[Wn],i32:[Re],u32:[Kn],bool:[Re]},Qn=65536;function Xn(e){let{program:t,bindings:n}=e;if(G(t))return Zn({program:t,bindings:n});let s=[],a=(o,c,p)=>{let d=s.findIndex(y=>y.name===o);return d>=0?d:s.push({name:o,arity:c,apply:p})-1},i=[...t.functions,t],r=()=>i.map(o=>({params:o.params.map(({type:c})=>Qe(c)),results:[Qe(o.result)],body:Jn(o,a,c=>s.length+c)}));r();let u=r();return{bytes:Gt(e,u,s,i.length-1,t.outer),imports:Object.fromEntries(s.map(({name:o,apply:c})=>[o,c]))}}function Zn({program:e,bindings:t}){let n=pt(e.source),s=n.length===1?0:n.findIndex(({name:y})=>y==="$kernel");if(s<0)throw w(n.length?"One of the functions must have the name $kernel.":"There is no function.");let{params:a,results:i,line:r}=n[s],u=Q(a,i.join(" ")),o=Q(e.params.map(({type:y})=>Se[y]),Se[e.result]);if(u!==o)throw w(`The function is ${u}, but its definition needs ${o}.`,r);let c=n.map(y=>({params:y.params.map(l=>Y[l]),results:y.results.map(l=>Y[l]),body:et(y.locals.map(l=>Y[l]),y.code)})),p={end:0};return{bytes:Gt({program:e,bindings:t},c,[],s,0,p),imports:{},lineAt(y){let l=p.end;for(let g=n.length-1;g>=0;g--){let _=l-c[g].body.length,{code:h,lines:k,line:x}=n[g];if(y>=_)return k.filter(({at:A})=>l-1-h.length+A<=y).at(-1)?.line??x;l=_}}}}var Qe=e=>e==="num"?v:e==="f32"?Lt:q;function Gt({program:{params:e,result:t},bindings:n},s,a,i,r,u){let o=n.reduce((x,A)=>typeof A=="object"?Math.max(x,A.arg+1):x,0),c=4+o+r,p=Array.from({length:r},(x,A)=>A),d=[b,1,b,...m(c),Ae,Ze],y=n.flatMap((x,A)=>[...x==="index"?d:x==="item"?[b,2,43,3,0]:[b,...m(4+x.arg)],...ee[e[A].type]]),l=(x,A)=>[b,...m(x),B,A,Xe,V,...m(x)],g=!u||!["num","f32"].includes(t)?[]:[W,...m(c+1),b,...m(c+1),ue,...U(0),ae,D,S,z,I,b,...m(c+1)],_=et([q,v],[...p.flatMap(x=>[b,...m(4+o+x),36,...m(1+x)]),Ve,S,De,S,b,...m(c),b,0,On,He,1,b,...m(c),36,0,b,3,...y,ie,...m(a.length+i),...J[t],...g,57,3,0,...l(2,8),...l(3,8),...l(c,1),je,0,I,I]),h=[Te([v],[v]),Te([v,v],[v]),...s.map(x=>Te(x.params,x.results)),Te([q,v,q,q,...Array(o+r).fill(v)],[])],k=new Uint8Array([0,97,115,109,1,0,0,0,...H(1,h),...H(2,a.map(({name:x,arity:A})=>[...se("m"),...se(x),0,A-1])),...H(3,[...s,"map"].map((x,A)=>m(2+A))),...H(5,[[0,1]]),...H(6,[[q,1,B,0,I],...p.map(()=>[v,1,...U(0),I])]),...H(7,[[...se("map"),0,...m(a.length+s.length)],[...se("memory"),2,0],[...se("at"),3,0]]),...H(10,[...s.map(({body:x})=>x),_])]);return u&&(u.end=k.length-_.length),k}function Jn({params:e,locals:t,body:n},s,a){let i=e.length,r=i+t.length,u=r+1,o=r+2,c=r+3,p=r+4,d=r+5,y=0,l=f=>{let E=h(f);return T(f)==="f32"?[...E,W,...m(c),b,...m(c),Nt.subtract,...Ge(0),Ot,D,S,z,I,b,...m(c)]:T(f)!=="num"?E:[...E,W,...m(r),b,...m(r),ue,...U(0),ae,D,S,z,I,b,...m(r)]},g=f=>{let E=h(f);return $e(f)?E:T(f)==="f32"?[...E,V,...m(c),b,...m(c),...Ge(0),b,...m(c),b,...m(c),Bn,oe]:[...E,V,...m(r),b,...m(r),...U(0),b,...m(r),b,...m(r),Ut,oe]},_=f=>[...g(f),...J[T(f)]];function h(f){switch(f.op){case"const":return f.type==="f32"?Ge(f.value):f.type==="i32"||f.type==="u32"?er(f.value):U(f.value);case"true":return[B,1];case"false":return[B,0];case"param":return[b,...m(f.index)];case"local":return[b,...m(i+f.index)];case"number":return[...h(f.value),...C(T(f))?[]:[Ae,...ee[T(f)]]];case"convert":return k(f.value,f.type);case"outer":return[35,...m(1+f.index)];case"checked":return[...l(f.value),...f.whole?T(f)==="f32"?[Ft.floor,b,...m(c),Ot,D,S,z,I,b,...m(c)]:[qe.floor,b,...m(r),ae,D,S,z,I,b,...m(r)]:[]];case"call":return[...f.args.flatMap(h),ie,...m(a(f.index))];case"not":return[...h(f.value),kt];case"and":return[...h(f.left),...h(f.right),ze];case"or":return[...h(f.left),...h(f.right),Ke];case"add":case"subtract":case"multiply":case"divide":return[...g(f.left),...g(f.right),C(T(f))&&f.op!=="divide"?Dn[f.op]:T(f)==="f32"?Nt[f.op]:Ln[f.op]];case"mod":{let E=T(f);return E==="u32"?[...h(f.left),...h(f.right),Vn]:E==="i32"?[...h(f.left),...h(f.right),W,...m(p),Gn,W,...m(d),b,...m(p),Xe,b,...m(d),b,...m(d),B,0,qn,b,...m(d),b,...m(p),qt,B,0,Ye,ze,oe]:[..._(f.left),..._(f.right),ie,...m(s("mod",2,Z)),...ee[E]]}case"bits":return[...h(f.left),...h(f.right),f.name==="right"?f.type==="i32"?117:118:Hn[f.name]];case"math":{let E=T(f);if(C(E))return[B,0,...h(f.value),W,...m(d),Bt,b,...m(d),b,...m(d),B,0,Ye,oe];let M=(E==="f32"?Ft:qe)[f.name];return M!==void 0?[...g(f.value),M]:f.name==="round"?[..._(f.value),W,...m(u),qe.floor,W,...m(o),...U(1),Ze,b,...m(o),b,...m(u),b,...m(o),ue,...U(.5),Pt,oe,b,...m(u),Nn,...ee[E]]:[..._(f.value),ie,...m(s(f.name,1,Ee[f.name])),...ee[E]]}case"lt":case"gt":case"equals":{let E=T(f.left);if(C(E))return[...h(f.left),...h(f.right),jn[E][f.op]];let M=[...h(f.left),...J[E],...h(f.right),...J[E]];return $e(f.left)&&$e(f.right)?[...M,St[f.op]]:[...M,V,...m(u),V,...m(r),b,...m(r),b,...m(r),ae,b,...m(u),b,...m(u),ae,Ke,D,S,z,I,b,...m(r),b,...m(u),St[f.op]]}}}function k(f,E){let M=T(f);return C(E)?C(M)?h(f):[...h(f),...J[M],W,...m(r),zn,...U(2**31),Wt,D,q,b,...m(r),Re,vt,b,...m(r),ie,...m(s("i32",1,L.i32)),Re,I]:M===E?h(f):[...h(f),...J[M],...ee[E]]}let x=f=>f.flatMap(A);function A(f){switch(f.op){case"set":return[...h(f.value),V,...m(i+f.index)];case"if":return[...h(f.condition),D,S,...x(f.then),...f.otherwise.length?[vt,...x(f.otherwise)]:[],I];case"until":return[Ve,S,De,S,...h(f.condition),He,1,...x(f.body),je,0,I,I];case"repeat":{let E=d+1+y++;return[...g(f.times),V,...m(E),Ve,S,De,S,b,...m(E),...U(.5),Pt,kt,He,1,...x(f.body),b,...m(E),...U(1),ue,V,...m(E),je,0,I,I]}case"return":return[...l(f.value),Sn]}}let ce=x(n);return et([...t.map(Qe),v,v,v,Lt,q,q,...Array(y).fill(v)],[...ce,z])}function Je(e){let{bytes:t,imports:n}=Xn(e),{exports:s}=new WebAssembly.Instance(new WebAssembly.Module(t),{m:n}),a=s.memory,i=s.at,r=s.map;return({start:u,count:o,items:c,args:p,outer:d})=>{let y=o*8,l=Math.ceil((y*2-a.buffer.byteLength)/Qn);if(l>0&&a.grow(l),e.bindings.includes("item")){let g=new Float64Array(a.buffer,0,o);if(c)g.set(c);else for(let _=0;_<o;_++)g[_]=u+_}try{r(o,u,0,y,...p,...d)}catch(g){if(g instanceof WebAssembly.RuntimeError)return{fault:u+i.value};throw g}return{values:new Float64Array(a.buffer,y,o).slice()}}}function $e(e){return["const","param","number","outer","checked","call"].includes(e.op)?!0:e.op==="convert"?$e(e.value)||C(e.type):C(T(e))?!0:e.op==="math"&&["abs","floor","ceiling","round"].includes(e.name)}function m(e){let t=[];do{let n=e&127;e>>>=7,t.push(e?n|128:n)}while(e);return t}var U=e=>[68,...new Uint8Array(new Float64Array([e]).buffer)],Ge=e=>[67,...new Uint8Array(new Float32Array([e]).buffer)];function er(e){let t=[B];for(e|=0;;){let n=e&127;if(e>>=7,e===(n&64?-1:0))return[...t,n];t.push(n|128)}}var se=e=>{let t=[...e].map(n=>n.charCodeAt(0));return[...m(t.length),...t]},Te=(e,t)=>[96,...m(e.length),...e,...m(t.length),...t];function et(e,t){let n=[...m(e.length),...e.flatMap(s=>[1,s]),...t,I];return[...m(n.length),...n]}function H(e,t){if(t.length===0)return[];let n=[...m(t.length),...t.flat()];return[e,...m(n.length),...n]}function tr(){let e=new Map;return{async run({id:t,prepare:n,range:s,limitMs:a}){let i=e.get(t);if(!i){if(!n)throw new Error("The kernel was not sent.");i=nr(n.kernel,n.engine),e.set(t,i)}let r=performance.now(),u;try{u=await i.run(s,a)}catch(c){if(!(c instanceof N))throw c;u={failed:c.code,message:c.message}}let o={...u,engine:i.engine,ms:performance.now()-r};return"values"in o?Me(o,[o.values.buffer]):o}}}function nr(e,t){if(t==="webgpu")return{engine:"webgpu",run:$t(e)};if(G(e.program))return{engine:"wasm",run:Je(e)};if(t!=="js")try{return{engine:"wasm",run:Je(e)}}catch(n){if(t==="wasm")throw new Error(`WebAssembly cannot be used here: ${String(n)}`)}return{engine:"js",run:It(e)}}var Vt=()=>ye(tr());Vt();})();\n/*! Bundled license information:\n\ncomlink/dist/esm/comlink.mjs:\n  (**\n   * @license\n   * Copyright 2019 Google LLC\n   * SPDX-License-Identifier: Apache-2.0\n   *)\n*/\n';
+var worker_source_default = '"use strict";(()=>{var Et=Symbol("Comlink.proxy"),cn=Symbol("Comlink.endpoint"),ln=Symbol("Comlink.releaseProxy"),Ge=Symbol("Comlink.finalizer"),_e=Symbol("Comlink.thrown"),At=e=>typeof e=="object"&&e!==null||typeof e=="function",fn={canHandle:e=>At(e)&&e[Et],serialize(e){let{port1:t,port2:n}=new MessageChannel;return Me(e,t),[n,[n]]},deserialize(e){return e.start(),hn(e)}},mn={canHandle:e=>At(e)&&_e in e,serialize({value:e}){let t;return e instanceof Error?t={isError:!0,value:{message:e.message,name:e.name,stack:e.stack}}:t={isError:!1,value:e},[t,[]]},deserialize(e){throw e.isError?Object.assign(new Error(e.value.message),e.value):e.value}},$t=new Map([["proxy",fn],["throw",mn]]);function pn(e,t){for(let n of e)if(t===n||n==="*"||n instanceof RegExp&&n.test(t))return!0;return!1}function Me(e,t=globalThis,n=["*"]){t.addEventListener("message",function o(i){if(!i||!i.data)return;if(!pn(n,i.origin)){console.warn(`Invalid origin \'${i.origin}\' for comlink proxy`);return}let{id:a,type:s,path:u}=Object.assign({path:[]},i.data),r=(i.data.argumentList||[]).map(Y),l;try{let p=u.slice(0,-1).reduce((d,c)=>d[c],e),h=u.reduce((d,c)=>d[c],e);switch(s){case"GET":l=h;break;case"SET":p[u.slice(-1)[0]]=Y(i.data.value),l=!0;break;case"APPLY":l=h.apply(p,r);break;case"CONSTRUCT":{let d=new h(...r);l=xn(d)}break;case"ENDPOINT":{let{port1:d,port2:c}=new MessageChannel;Me(e,c),l=ze(d,[d])}break;case"RELEASE":l=void 0;break;default:return}}catch(p){l={value:p,[_e]:0}}Promise.resolve(l).catch(p=>({value:p,[_e]:0})).then(p=>{let[h,d]=Ie(p);t.postMessage(Object.assign(Object.assign({},h),{id:a}),d),s==="RELEASE"&&(t.removeEventListener("message",o),_t(t),Ge in e&&typeof e[Ge]=="function"&&e[Ge]())}).catch(p=>{let[h,d]=Ie({value:new TypeError("Unserializable return value"),[_e]:0});t.postMessage(Object.assign(Object.assign({},h),{id:a}),d)})}),t.start&&t.start()}function dn(e){return e.constructor.name==="MessagePort"}function _t(e){dn(e)&&e.close()}function hn(e,t){let n=new Map;return e.addEventListener("message",function(i){let{data:a}=i;if(!a||!a.id)return;let s=n.get(a.id);if(s)try{s(a)}finally{n.delete(a.id)}}),qe(e,n,[],t)}function $e(e){if(e)throw new Error("Proxy has been released and is not useable")}function Tt(e){return ee(e,new Map,{type:"RELEASE"}).then(()=>{_t(e)})}var Te=new WeakMap,Re="FinalizationRegistry"in globalThis&&new FinalizationRegistry(e=>{let t=(Te.get(e)||0)-1;Te.set(e,t),t===0&&Tt(e)});function bn(e,t){let n=(Te.get(t)||0)+1;Te.set(t,n),Re&&Re.register(e,t,e)}function yn(e){Re&&Re.unregister(e)}function qe(e,t,n=[],o=function(){}){let i=!1,a=new Proxy(o,{get(s,u){if($e(i),u===ln)return()=>{yn(a),Tt(e),t.clear(),i=!0};if(u==="then"){if(n.length===0)return{then:()=>a};let r=ee(e,t,{type:"GET",path:n.map(l=>l.toString())}).then(Y);return r.then.bind(r)}return qe(e,t,[...n,u])},set(s,u,r){$e(i);let[l,p]=Ie(r);return ee(e,t,{type:"SET",path:[...n,u].map(h=>h.toString()),value:l},p).then(Y)},apply(s,u,r){$e(i);let l=n[n.length-1];if(l===cn)return ee(e,t,{type:"ENDPOINT"}).then(Y);if(l==="bind")return qe(e,t,n.slice(0,-1));let[p,h]=wt(r);return ee(e,t,{type:"APPLY",path:n.map(d=>d.toString()),argumentList:p},h).then(Y)},construct(s,u){$e(i);let[r,l]=wt(u);return ee(e,t,{type:"CONSTRUCT",path:n.map(p=>p.toString()),argumentList:r},l).then(Y)}});return bn(a,e),a}function gn(e){return Array.prototype.concat.apply([],e)}function wt(e){let t=e.map(Ie);return[t.map(n=>n[0]),gn(t.map(n=>n[1]))]}var Rt=new WeakMap;function ze(e,t){return Rt.set(e,t),e}function xn(e){return Object.assign(e,{[Et]:!0})}function Ie(e){for(let[t,n]of $t)if(n.canHandle(e)){let[o,i]=n.serialize(e);return[{type:"HANDLER",name:t,value:o},i]}return[{type:"RAW",value:e},Rt.get(e)||[]]}function Y(e){switch(e.type){case"HANDLER":return $t.get(e.name).deserialize(e.value);case"RAW":return e.value}}function ee(e,t,n,o){return new Promise(i=>{let a=wn();t.set(a,i),e.start&&e.start(),e.postMessage(Object.assign({id:a},n),o)})}function wn(){return new Array(4).fill(0).map(()=>Math.floor(Math.random()*Number.MAX_SAFE_INTEGER).toString(16)).join("-")}var P=e=>e==="i32"||e==="u32";var V=e=>"language"in e;function T(e){switch(e.op){case"param":case"local":case"call":case"convert":case"bits":return e.type;case"true":case"false":case"lt":case"gt":case"equals":case"and":case"or":case"not":return"bool";case"outer":case"read":case"size":return"num";case"checked":return T(e.value);default:return e.type??"num"}}var ue=class extends Error{constructor(n,o,i={}){super(o);this.code=n;this.place=i;this.name="ComputeError"}};var te={i32:127,i64:126,f32:125,f64:124},Ke={num:"f64",f32:"f32",i32:"i32",u32:"i32",bool:"i32"},ne=(e,t)=>`(${e.join(", ")}) -> ${t||"nothing"}`,U=e=>e!==void 0&&"items"in e;function E(e,t){return new ue("COMPILE",t===void 0?e:`Line ${t}: ${e}`,t===void 0?{}:{line:t})}var ve=new Map;function ce(e,t,n){n.split(" ").forEach((o,i)=>ve.set(t+o,[e+i]))}for(let[e,t,n]of[["i32",69,103],["i64",80,121]])ce(t,`${e}.`,"eqz eq ne lt_s lt_u gt_s gt_u le_s le_u ge_s ge_u"),ce(n,`${e}.`,"clz ctz popcnt add sub mul div_s div_u rem_s rem_u and or xor shl shr_s shr_u rotl rotr");for(let[e,t,n]of[["f32",91,139],["f64",97,153]])ce(t,`${e}.`,"eq ne lt gt le ge"),ce(n,`${e}.`,"abs neg ceil floor trunc nearest sqrt add sub mul div min max copysign");ce(167,"","i32.wrap_i64 i32.trunc_f32_s i32.trunc_f32_u i32.trunc_f64_s i32.trunc_f64_u i64.extend_i32_s i64.extend_i32_u i64.trunc_f32_s i64.trunc_f32_u i64.trunc_f64_s i64.trunc_f64_u f32.convert_i32_s f32.convert_i32_u f32.convert_i64_s f32.convert_i64_u f32.demote_f64 f64.convert_i32_s f64.convert_i32_u f64.convert_i64_s f64.convert_i64_u f64.promote_f32 i32.reinterpret_f32 i64.reinterpret_f64 f32.reinterpret_i32 f64.reinterpret_i64 i32.extend8_s i32.extend16_s i64.extend8_s i64.extend16_s i64.extend32_s");["i32","i64"].forEach((e,t)=>["f32_s","f32_u","f64_s","f64_u"].forEach((n,o)=>ve.set(`${e}.trunc_sat_${n}`,[252,t*4+o])));for(let[e,t]of[["unreachable",0],["nop",1],["return",15],["drop",26],["select",27]])ve.set(e,[t]);var It={br:12,br_if:13,call:16,"local.get":32,"local.set":33,"local.tee":34},De={block:2,loop:3,if:4},Mt=5,En=11,An=64,$n=14,_n=500;function vt(e){let t=Tn(e),[n]=t;t.length===1&&U(n)&&C(n.items[0])==="module"&&(t=n.items.slice(1));let o=t.map(a=>{if(!U(a)||C(a.items[0])!=="func"){let s=U(a)?C(a.items[0])??"(":a.text;throw E(`Only (func \\u2026) can stand here, not ${s}.`,a.line)}return Rn(a)}),i=Pt(o.map(({made:a})=>a),"function");for(let{made:a,body:s,locals:u}of o)new Ve(a,u,i).run(s);return o.map(({made:a})=>a)}function Tn(e){let t=[],n=[],o=1,i=/\\(;|;;[^\\n]*|[()]|"(?:[^"\\\\\\n]|\\\\.)*"|\\n|[^\\S\\n]+|[^\\s()";]+|./gu;for(let s=i.exec(e);s;s=i.exec(e)){let[u]=s;if(u===`\n`)o++;else if(u==="(;"){let r=o,l=1;for(;l>0;){let p=/\\(;|;\\)|\\n/gu;p.lastIndex=i.lastIndex;let h=p.exec(e);if(!h)throw E("This comment has no end.",r);h[0]===`\n`?o++:l+=h[0]==="(;"?1:-1,i.lastIndex=p.lastIndex}}else if(u==="("){let r={items:[],line:o};if((n.at(-1)?.items??t).push(r),n.push(r),n.length>_n)throw E("The brackets are nested too deeply.",o)}else if(u===")"){if(!n.pop())throw E("This ) has no (.",o)}else/^(?:\\s|;;)/u.test(u)||(n.at(-1)?.items??t).push({text:u,line:o})}let a=n.at(-1);if(a)throw E("This ( has no ).",a.line);return t}var C=e=>e&&"text"in e?e.text:void 0;function Ct(e){let t=C(e);if(t!==void 0&&Object.hasOwn(te,t))return t;throw E(`A type must be i32, i64, f32 or f64, not ${t??"("}.`,e.line)}function Pt(e,t){let n=new Map;return e.forEach(({name:o,line:i},a)=>{if(o!==void 0){if(n.has(o))throw E(`There are two of the ${t} ${o}.`,i);n.set(o,a)}}),n}function Rn({items:e,line:t}){let n=e.slice(1),o={name:void 0,line:t,params:[],results:[],locals:[],code:[],lines:[]};C(n[0])?.startsWith("$")&&(o.name=C(n.shift()));let i=[],a=["export","param","result","local"],s=0;for(;U(n[0]);n.shift()){let[u,...r]=n[0].items,l=a.indexOf(C(u)??"");if(l<0)break;if(l<s)throw E(`(${a[l]} \\u2026) must come before (${a[s]} \\u2026).`,n[0].line);if(s=l,l===0)continue;let p=l!==2&&C(r[0])?.startsWith("$")?C(r.shift()):void 0;if(p!==void 0&&r.length!==1)throw E(`${p} needs one type.`,n[0].line);let h=r.map(Ct);(l===1?o.params:l===2?o.results:o.locals).push(...h),l!==2&&i.push(...h.map(()=>({name:p,line:n[0].line})))}return{made:o,body:n,locals:Pt(i,"local variable")}}var Ve=class{constructor(t,n,o){this.made=t;this.locals=n;this.functions=o;this.labels=[];this.items=[];this.at=0}run(t){this.sequence(t,this.made.line)}emit(t,...n){this.made.lines.push({at:this.made.code.length,line:t});for(let o of n)this.made.code.push(o)}sequence(t,n){let o=[this.items,this.at];[this.items,this.at]=[t,0];let i=[];for(;this.at<t.length;){let s=t[this.at++];if(U(s)){this.folded(s);continue}let{text:u}=s;if(Object.hasOwn(De,u))this.begin(s),i.push({line:s.line,canElse:u==="if"});else if(u==="else"||u==="end"){let r=i.at(-1);if(!r||u==="else"&&!r.canElse)throw E(`This ${u} belongs to no block.`,s.line);if(C(t[this.at])?.startsWith("$")&&C(t[this.at++])!==this.labels.at(-1))throw E(`This ${u} names another block.`,s.line);u==="else"?(r.canElse=!1,this.emit(s.line,Mt)):(i.pop(),this.finish(s.line))}else this.plain(s,[])}let a=i.at(-1);if(a)throw E("This block has no end.",a.line??n);[this.items,this.at]=o}begin(t){this.labels.push(C(this.items[this.at])?.startsWith("$")?C(this.items[this.at++]):void 0);let n=An,o=this.items[this.at];if(U(o)&&C(o.items[0])==="result"){if(o.items.length!==2)throw E("A block has one result at most.",o.line);n=te[Ct(o.items[1])],this.at++}this.emit(t.line,De[t.text],n)}finish(t){this.labels.pop(),this.emit(t,En)}folded(t){let[n,...o]=t.items;if(!n||U(n))throw E("An instruction must stand after (.",t.line);if(!Object.hasOwn(De,n.text)){let a=o.filter(U),s=o.findIndex(U);if(s>=0&&o.slice(s).some(u=>!U(u)))throw E(`What ${n.text} works on must be in brackets.`,t.line);this.plain(n,a,o.filter(u=>!U(u)));return}let i=[this.items,this.at];if([this.items,this.at]=[o,0],n.text!=="if")this.begin(n),this.sequence(o.slice(this.at),t.line);else{let a=(p,h)=>U(p)&&C(p.items[0])===h,s=o.findIndex(p=>a(p,"then"));if(s<0)throw E("This if has no (then \\u2026).",t.line);let u=C(o[0])?.startsWith("$")?1:0,r=u+(o[u]&&a(o[u],"result")?1:0);this.sequence(o.slice(r,s),t.line),this.begin(n);let l=o[s+1];if(o.length>s+2||l&&!a(l,"else"))throw E("After (then \\u2026) there can only be one (else \\u2026).",t.line);this.sequence(o[s].items.slice(1),t.line),l&&(this.emit(l.line,Mt),this.sequence(l.items.slice(1),l.line))}this.finish(t.line),[this.items,this.at]=i}plain({text:t,line:n},o,i){let a=()=>{let r=i?i.shift():this.items[this.at++];if(!r||U(r))throw E(`Something is missing after ${t}.`,n);return r},s,u=ve.get(t);if(u)s=u;else if(Object.hasOwn(It,t))s=[It[t],...je(this.index(t,a()))];else if(t==="br_table"){let r=p=>/^(?:\\$|\\d)/u.test(C(p)??""),l=[this.index("br",a())];for(;r(i?i[0]:this.items[this.at]);)l.push(this.index("br",a()));s=[$n,...je(l.length-1),...l.flatMap(je)]}else if(/^[if](?:32|64)\\.const$/u.test(t))s=In(t.slice(0,3),a());else throw E(`${t} cannot be used here.`,n);if(i?.length)throw E(`${i[0].text} cannot stand after ${t}.`,n);for(let r of o)this.folded(r);this.emit(n,...s)}index(t,{text:n,line:o}){if(/^\\d+$/u.test(n))return Number(n)>>>0;let i=t==="call"?this.functions.get(n):t.startsWith("local")?this.locals.get(n):this.labels.includes(n)?this.labels.length-1-this.labels.lastIndexOf(n):void 0;if(i===void 0)throw E(`There is no ${n} here.`,o);return i}};function In(e,{text:t,line:n}){let o=t.replace(/(?<=[\\da-f])_(?=[\\da-f])/giu,""),i=()=>E(`${t} is not a number of the type ${e}.`,n);if(e==="i32"||e==="i64"){let l=/^([+-]?)(\\d+|0x[\\da-f]+)$/iu.exec(o);if(!l)throw i();let p=e==="i32"?32:64,h=BigInt(l[2])*(l[1]==="-"?-1n:1n);if(h<-(1n<<BigInt(p-1))||h>=1n<<BigInt(p))throw i();return[e==="i32"?65:66,...Mn(BigInt.asIntN(p,h))]}let a=/^([+-]?)(inf|nan)$/u.exec(o);if(!a&&!/^[+-]?(?:\\d+\\.?\\d*(?:e[+-]?\\d+)?|0x[\\da-f]+)$/iu.test(o))throw i();let s=a?a[2]==="inf"?1/0:NaN:Number(o.replace(/^[+-]/u,"")),u=o.startsWith("-")?-s:s,r=e==="f32"?new Uint8Array(Float32Array.of(u).buffer):new Uint8Array(Float64Array.of(u).buffer);if(!a&&!Number.isFinite(e==="f32"?Math.fround(u):u))throw i();return[e==="f32"?67:68,...r]}function je(e){let t=[];do{let n=e&127;e>>>=7,t.push(e?n|128:n)}while(e);return t}function Mn(e){let t=[];for(;;){let n=Number(e&127n);if(e>>=7n,e===(n&64?-1n:0n))return[...t,n];t.push(n|128)}}var St={num:"f32",f32:"f32",i32:"i32",u32:"u32",bool:"bool"},kt="compute_";function Ot(e){let t=vn(e),n=r=>t[r]?.text;t.forEach(({text:r,line:l},p)=>{if(r==="@")throw E("Attributes (@\\u2026) cannot be used here.",l);if(["enable","requires","diagnostic","override"].includes(r))throw E(`${r} cannot be used here.`,l);if(r.startsWith(kt))throw E(`Names cannot begin with ${kt}.`,l);if(r==="var"&&n(p+1)==="<"&&!["private","function"].includes(n(p+2)??""))throw E(`Memory of the kind ${n(p+2)} cannot be used here.`,l)});let o=t.findIndex(({text:r},l)=>r==="fn"&&n(l+1)==="kernel");if(o<0)throw E("There is no fn kernel.");let i=t.findIndex(({text:r},l)=>l>o&&r==="{");if(i<0)throw E("This fn has no {.",t[o].line);let a=t.findIndex(({text:r},l)=>l>o&&r===")"),s=(r,l)=>t.slice(r,l).map(p=>p.text);return{params:s(o+3,a).join(" ").split(",").map(r=>r.split(":")[1]?.trim()??"").filter(Boolean),result:n(a+1)==="->"?s(a+2,i).join(""):""}}function vn(e){let t=[],n=1,o=/\\/\\*|\\/\\/[^\\n]*|\\n|[^\\S\\n]+|[\\p{L}_][\\p{L}\\p{N}_]*|[\\d.][\\w.]*|->|./gu;for(let i=o.exec(e);i;i=o.exec(e)){let[a]=i;if(a===`\n`)n++;else if(a==="/*"){let s=n;for(let u=1;u>0;){let r=/\\/\\*|\\*\\/|\\n/gu;r.lastIndex=o.lastIndex;let l=r.exec(e);if(!l)throw E("This comment has no end.",s);l[0]===`\n`?n++:u+=l[0]==="/*"?1:-1,o.lastIndex=r.lastIndex}}else/^(?:\\s|\\/\\/)/u.test(a)||t.push({text:a,line:n})}return t}var He=64,Cn=`\nstruct compute_Span { start: u32, count: u32 }\n@group(0) @binding(0) var<uniform> compute_span: compute_Span;\n@group(0) @binding(1) var<storage, read> compute_args: array<u32>;\n@group(0) @binding(2) var<storage, read> compute_items: array<u32>;\n@group(0) @binding(3) var<storage, read_write> compute_results: array<u32>;\n@group(0) @binding(4) var<storage, read_write> compute_fault: atomic<u32>;\n@group(0) @binding(5) var<storage, read> compute_data: array<u32>;\nvar<private> compute_failed: bool;\nvar<private> compute_outside: bool;\nfn compute_stop() { compute_failed = true; }\n`,Pn=`\nfn ok(x: f32) -> f32 { if ((bitcast<u32>(x) & 0x7f800000u) == 0x7f800000u) { compute_stop(); } return x; }\nfn whole(x: f32) -> f32 { if (floor(ok(x)) != x) { compute_stop(); } return x; }\n// A constant that went through a function is no constant any more, so sums of them are not worked out early.\nfn k(x: f32) -> f32 { return x; }\nfn ki(x: i32) -> i32 { return x; }\nfn ku(x: u32) -> u32 { return x; }\nfn lt(a: f32, b: f32) -> bool { return ok(a) < ok(b); }\nfn gt(a: f32, b: f32) -> bool { return ok(a) > ok(b); }\nfn equals(a: f32, b: f32) -> bool { return ok(a) == ok(b); }\n// A quotient may be a little off, which matters before rounding down. If a whole one fits, it is the right one.\nfn divide(a: f32, b: f32) -> f32 {\n  if (ok(b) == 0f) { compute_stop(); return 0f; }\n  let q = a / b;\n  let near = round(q);\n  return select(q, near, near * b == a);\n}\nfn modulo(a: f32, b: f32) -> f32 {\n  var rest = ok(a) - b * floor(divide(a, b));\n  if (b > 0f) {\n    if (rest < 0f) { rest += b; }\n    if (rest >= b) { rest -= b; }\n  } else {\n    if (rest > 0f) { rest += b; }\n    if (rest <= b) { rest -= b; }\n  }\n  return rest;\n}\nfn moduloi(a: i32, b: i32) -> i32 {\n  if (b == 0) { compute_stop(); return 0; }\n  let rest = a % b;\n  return select(rest, rest + b, rest != 0 && (rest ^ b) < 0);\n}\nfn modulou(a: u32, b: u32) -> u32 { if (b == 0u) { compute_stop(); return 0u; } return a % b; }\n// Cuts off the fraction and wraps around. A number this large is a multiple of 256, so nothing is rounded.\nfn integer(x: f32) -> i32 {\n  let cut = trunc(ok(x));\n  if (abs(cut) < 2147483648f) { return i32(cut); }\n  return bitcast<i32>(u32(cut - floor(cut * 2.3283064365386963e-10f) * 4294967296f));\n}\nfn halves(x: f32) -> f32 { let low = floor(ok(x)); return select(low, low + 1f, x - low >= 0.5f); }\nfn root(x: f32) -> f32 { if (ok(x) < 0f) { compute_stop(); return 0f; } return sqrt(x); }\nfn ln(x: f32) -> f32 { if (ok(x) <= 0f) { compute_stop(); return 0f; } return log(x); }\n// Sine of x degrees and some quarter turns, exact at every quarter.\nfn wave(x: f32, quarters: f32) -> f32 {\n  let q = round(ok(x) / 90f);\n  let rest = (x - q * 90f) * 0.017453292f;\n  let turn = q + quarters - 4f * floor((q + quarters) * 0.25f);\n  let size = select(sin(rest), cos(rest), turn == 1f || turn == 3f);\n  return select(size, -size, turn >= 2f);\n}\nfn unit(x: f32) -> f32 { if (abs(ok(x)) > 1f) { compute_stop(); return 0f; } return x; }\n`,Ut=["start","length","rows","columns"],kn={f64:e=>`bitcast<f32>(${e(0)})`,f32:e=>`bitcast<f32>(${e(0)})`,i32:e=>`f32(bitcast<i32>(${e(0)}))`,u32:e=>`f32(${e(0)})`,i16:e=>`f32(extractBits(bitcast<i32>(${e(1)}), (at & 1u) * 16u, 16u))`,u16:e=>`f32(extractBits(${e(1)}, (at & 1u) * 16u, 16u))`,i8:e=>`f32(extractBits(bitcast<i32>(${e(2)}), (at & 3u) * 8u, 8u))`,u8:e=>`f32(extractBits(${e(2)}, (at & 3u) * 8u, 8u))`};function Sn(e,t){return e.length?`\nfn place(x: f32, size: u32) -> u32 {\n  if ((bitcast<u32>(x) & 0x7f800000u) == 0x7f800000u || x < 0f || x >= f32(size) || floor(x) != x) {\n    if (!compute_failed) { compute_outside = true; }\n    compute_stop();\n    return 0u;\n  }\n  return u32(x);\n}\n${e.map((n,o)=>`${Ut.map((i,a)=>`fn ${i}${o}() -> u32 { return compute_args[${t+o*Ut.length+a}]; }`).join(`\n`)}\nfn read${o}(at: u32) -> f32 { return ${kn[n](i=>`compute_data[start${o}() + (at >> ${i}u)]`)}; }`).join(`\n`)}`:""}var On={abs:e=>`abs(${e})`,floor:e=>`floor(ok(${e}))`,ceiling:e=>`ceil(ok(${e}))`,round:e=>`halves(${e})`,sqrt:e=>`root(${e})`,sin:e=>`wave(${e}, 0f)`,cos:e=>`wave(${e}, 1f)`,tan:e=>`divide(wave(${e}, 0f), wave(${e}, 1f))`,asin:e=>`(asin(unit(${e})) * 57.29578f)`,acos:e=>`(acos(unit(${e})) * 57.29578f)`,atan:e=>`(atan(ok(${e})) * 57.29578f)`,ln:e=>`ln(${e})`,log:e=>`(ln(${e}) * 0.4342945f)`,"e ^":e=>`ok(exp(ok(${e})))`,"10 ^":e=>`ok(pow(10f, ok(${e})))`},Un={lt:"<",gt:">",equals:"=="},Fn={and:"&",or:"|",xor:"^"},Nn={add:"+",subtract:"-",multiply:"*"},Ft="if (compute_failed) { break; }",F=e=>St[e],Ln=e=>`${F(e)}()`;function Lt({program:e,bindings:t,arrays:n=[]}){let o=t.map((a,s)=>{let u=e.params[s].type;if(a==="index")return`${F(u)}(compute_span.start + id.x)`;let r=a==="item"?"compute_items[id.x]":`compute_args[${a.arg}]`;return u==="bool"?`(${r} != 0u)`:`bitcast<${F(u)}>(${r})`}),i=t.filter(a=>typeof a=="object").length;return`${V(e)?Wn(e):`${Pn}${Sn(n,i+e.outer)}\n${e.functions.map((a,s)=>Nt(`f${s}`,a,i)).join(`\n`)}\n${Nt("kernel",e,i)}`}\n${Cn}\n@compute @workgroup_size(${He})\nfn compute_main(@builtin(global_invocation_id) id: vec3<u32>) {\n  if (id.x >= compute_span.count) { return; }\n  let result = kernel(${o.join(", ")});\n  let bits = ${e.result==="bool"?"u32(result)":"bitcast<u32>(result)"};\n  compute_results[id.x] = bits;${F(e.result)==="f32"?`\n  if ((bits & 0x7f800000u) == 0x7f800000u) { compute_stop(); }`:""}\n  if (compute_failed) { atomicMin(&compute_fault, id.x * 2u + select(1u, 0u, compute_outside)); }\n}\n`}function Wn({source:e,params:t,result:n}){let o=Ot(e),i=ne(o.params,o.result),a=ne(t.map(({type:s})=>F(s)),F(n));if(i!==a)throw E(`kernel is ${i}, but the definition of the function needs ${a}.`);return e}function Nt(e,{params:t,locals:n,result:o,body:i},a){let s=0,u=c=>["num","f32"].includes(T(c))?`ok(${r(c)})`:r(c);function r(c){switch(c.op){case"const":return P(T(c))?`${c.type==="i32"?"ki(i32":"ku(u32"}(${c.value}))`:`k(${Bn(c.value)})`;case"true":case"false":return c.op;case"param":return`p${c.index}`;case"local":return`v${c.index}`;case"outer":return`bitcast<f32>(compute_args[${a+c.index}])`;case"size":return`f32(${c.what}${c.array}())`;case"read":{let{array:g,at:[$,A],channel:_}=c;if(!A)return`read${g}(place(${r($)}, length${g}()))`;let R=`place(${r($)}, rows${g}()) * columns${g}() + place(${r(A)}, columns${g}())`;return`read${g}(${_===void 0?R:`(${R}) * 4u + ${_}u`})`}case"number":return`${F(T(c))}(${r(c.value)})`;case"convert":return l(c.value,c.type);case"bits":return p(c);case"checked":return`${c.whole?"whole":"ok"}(${r(c.value)})`;case"call":return`f${c.index}(${c.args.map(r).join(", ")})`;case"not":return`!(${r(c.value)})`;case"and":return`(${r(c.left)} & ${r(c.right)})`;case"or":return`(${r(c.left)} | ${r(c.right)})`;case"add":case"subtract":case"multiply":return`(${r(c.left)} ${Nn[c.op]} ${r(c.right)})`;case"divide":return`divide(${r(c.left)}, ${r(c.right)})`;case"mod":return`modulo${T(c)==="i32"?"i":T(c)==="u32"?"u":""}(${r(c.left)}, ${r(c.right)})`;case"math":return P(T(c))?`abs(${r(c.value)})`:On[c.name](r(c.value));case"lt":case"gt":case"equals":return P(T(c.left))?`(${r(c.left)} ${Un[c.op]} ${r(c.right)})`:`${c.op}(${r(c.left)}, ${r(c.right)})`}}function l(c,g){let $=T(c),A=r(c);return F($)===F(g)?A:g==="num"||g==="f32"?`f32(${A})`:P($)?`bitcast<${g}>(${A})`:g==="i32"?`integer(${A})`:`bitcast<u32>(integer(${A}))`}function p({name:c,type:g,left:$,right:A}){if(c==="left"||c==="right"){let _=g==="i32"?`bitcast<u32>(${r(A)})`:r(A);return`(${r($)} ${c==="left"?"<<":">>"} (${_} & 31u))`}return`(${r($)} ${Fn[c]} ${r(A)})`}let h=c=>c.map(d).join(`\n`);function d(c){switch(c.op){case"set":return`v${c.index} = ${r(c.value)};`;case"if":return`if (${r(c.condition)}) {\n${h(c.then)}\n} else {\n${h(c.otherwise)}\n}`;case"until":return`loop {\nif (${r(c.condition)}) { break; }\n${Ft}\n${h(c.body)}\n}`;case"repeat":{let g=`r${s++}`;return`var ${g} = u32(max(0f, halves(${r(c.times)})));\nloop {\nif (${g} == 0u) { break; }\n${Ft}\n${g} -= 1u;\n${h(c.body)}\n}`}case"return":return`return ${u(c.value)};`}}return`fn ${e}(${t.map(({type:c},g)=>`p${g}: ${F(c)}`).join(", ")}) -> ${F(o)} {\n${n.map((c,g)=>`var v${g}: ${F(c)};`).join(`\n`)}\n${h(i)}\nreturn ${Ln(o)};\n}`}var Bn=e=>`${Math.fround(e)}f`;var Sr=2**24,Or=128*1024*1024;function le(e,t){let n=new Map,o=0;return{addresses:e.map(a=>{let s=n.get(a.numbers);if(s!==void 0)return s;let u=o;return n.set(a.numbers,u),o+=t(a),u}),size:o}}var Gn=e=>e==="u8"||e==="i8"?4:e==="u16"||e==="i16"?2:1,Ye=({kind:e,numbers:t})=>Math.ceil(t.length/Gn(e));var L=class extends Error{constructor(n,o){super(o);this.code=n}},Wt=4294967295,Ce=4,re;function qn(){re??(re=zn().then(t=>(t.lost.then(()=>Qe(e)),t),t=>{throw Qe(e),t}));let e=re;return re}function Qe(e){re===e&&(re=void 0)}async function zn(){let t=await globalThis.navigator?.gpu?.requestAdapter({powerPreference:"high-performance"});if(!t)throw new L("UNAVAILABLE","WebGPU cannot be used here.");try{return await t.requestDevice()}catch(n){throw new L("UNAVAILABLE",`WebGPU cannot be used here: ${Ze(n)}`)}}function Bt(e){let t=Lt(e),n,o=async i=>{if(i.count===0)return{values:new Float64Array(0)};let a=await qn();try{return n?.device!==a&&(n=await Dn(a,t,V(e.program)?e.program.source.split(`\n`).length:0)),await Hn(n,e,i)}catch(s){throw await Zn(a)?new L("DEVICE_LOST","The GPU was lost in the middle of the task. Starting it again may work."):s instanceof L?s:new L("UNAVAILABLE",`WebGPU failed: ${Ze(s)}`)}};return(i,a)=>a===void 0?o(i):jn(a,o(i))}async function Dn(e,t,n){let o=e.createBindGroupLayout({entries:["uniform","read-only-storage","read-only-storage","storage","storage","read-only-storage"].map((a,s)=>({binding:s,visibility:GPUShaderStage.COMPUTE,buffer:{type:a}}))}),i=e.createShaderModule({code:t});try{let a=await e.createComputePipelineAsync({layout:e.createPipelineLayout({bindGroupLayouts:[o]}),compute:{module:i,entryPoint:"compute_main"}});return{device:e,layout:o,pipeline:a}}catch(a){let{messages:s}=await i.getCompilationInfo(),u=s.find(({type:r})=>r==="error");throw new L("COMPILE",`${u&&u.lineNum<=n?`Line ${u.lineNum}`:"The GPU does not take the function"}: ${u?.message??Ze(a)}`)}}async function jn(e,t){let n=re,o,i=new Promise((a,s)=>{o=setTimeout(()=>{Qe(n),n?.then(u=>u.destroy(),()=>{}),s(new L("TIMEOUT","The GPU did not finish in time."))},e)});try{return await Promise.race([t,i])}finally{clearTimeout(o)}}var Pe=new Map;function Xe(e){Pe.get(e)?.buffer.destroy(),Pe.delete(e)}function Vn(e,t){let n=Pe.get(t);if(n?.device===e)return n.buffer;Xe(t);let{addresses:o,size:i}=le(t,Ye),a=e.createBuffer({size:Math.max(4,i*4),usage:GPUBufferUsage.STORAGE,mappedAtCreation:!0}),s=a.getMappedRange();return t.forEach(({kind:u,numbers:r},l)=>{let p=o[l]*4;u==="f64"?new Float32Array(s,p,r.length).set(r):new Uint8Array(s,p).set(new Uint8Array(r.buffer,r.byteOffset,r.byteLength))}),a.unmap(),Pe.set(t,{device:e,buffer:a}),a}function Kn(e){let{addresses:t}=le(e,Ye);return e.flatMap(({numbers:n,rows:o,columns:i},a)=>[t[a],n.length,o,i])}async function Hn({device:e,layout:t,pipeline:n},o,{start:i,count:a,items:s,args:u,outer:r,arrays:l=[]}){let p=[],h=(A,_)=>{let R=typeof _=="number"?_:Math.max(4,_.byteLength),w=e.createBuffer({size:R,usage:A|GPUBufferUsage.COPY_DST});return p.push(w),typeof _!="number"&&e.queue.writeBuffer(w,0,_),w},{STORAGE:d,UNIFORM:c,COPY_SRC:g,MAP_READ:$}=GPUBufferUsage;try{e.pushErrorScope("validation"),e.pushErrorScope("out-of-memory");let{program:{params:A,result:_},bindings:R}=o,w=A[R.indexOf("item")]?.type,b=w?Qn(s??Yn(i,a),w):new Uint32Array(0),Z=A.filter((N,Be)=>typeof R[Be]=="object").map(({type:N})=>N),B=h(d|g,a*4),ge=h(d|g,Uint32Array.of(Wt)),J=h($,Ce+a*4),f=[h(c,Uint32Array.of(i,a)),h(d,Xn([...u,...r,...Kn(l)],N=>Z[N]??(N<u.length+r.length?"num":"u32"))),h(d,b),B,ge,l.length?Vn(e,l):h(d,4)],x=e.createCommandEncoder(),M=x.beginComputePass();M.setPipeline(n),M.setBindGroup(0,e.createBindGroup({layout:t,entries:f.map((N,Be)=>({binding:Be,resource:{buffer:N}}))})),M.dispatchWorkgroups(Math.ceil(a/He)),M.end(),x.copyBufferToBuffer(ge,0,J,0,Ce),x.copyBufferToBuffer(B,0,J,Ce,a*4),e.queue.submit([x.finish()]);let[xe,...we]=await Promise.all([J.mapAsync(GPUMapMode.READ).then(()=>{},N=>N),e.popErrorScope(),e.popErrorScope()]),Ee=we.find(N=>N)??xe;if(Ee)throw new Error(Ee.message);let Ae=J.getMappedRange(),[We]=new Uint32Array(Ae,0,1);return We!==Wt?{fault:i+(We>>>1),...We%2?{}:{outside:!0}}:{values:new Float64Array(new Gt[_](Ae,Ce,a))}}finally{for(let A of p)A.destroy()}}var Gt={num:Float32Array,f32:Float32Array,i32:Int32Array,u32:Uint32Array,bool:Uint32Array};function Yn(e,t){let n=new Float64Array(t);for(let o=0;o<t;o++)n[o]=e+o;return n}function Qn(e,t){let n=new Uint32Array(e.length);return new Gt[t](n.buffer).set(e),n}function Xn(e,t){let n=new Uint32Array(e.length),o={num:new Float32Array(n.buffer),i32:new Int32Array(n.buffer),u32:n};for(let i=0;i<e.length;i++){let a=t(i);o[a==="f32"?"num":a==="bool"?"u32":a][i]=e[i]}return n}function Zn(e){return Promise.race([e.lost.then(()=>!0),new Promise(t=>{setTimeout(()=>t(!1),100)})])}var Ze=e=>e instanceof Error?e.message:String(e);function oe(e,t){let n=e%t;return n/t<0?n+t:n}var Je=e=>Math.PI*e/180,et=e=>Math.round(e*1e10)/1e10,ke={abs:Math.abs,floor:Math.floor,ceiling:Math.ceil,sqrt:Math.sqrt,round:Math.round,sin:e=>et(Math.sin(Je(e))),cos:e=>et(Math.cos(Je(e))),tan:e=>{let t=e%360;return t===90||t===-270?1/0:t===-90||t===270?-1/0:et(Math.tan(Je(t)))},asin:e=>Math.asin(e)*180/Math.PI,acos:e=>Math.acos(e)*180/Math.PI,atan:e=>Math.atan(e)*180/Math.PI,ln:Math.log,log:e=>Math.log(e)/Math.LN10,"e ^":Math.exp,"10 ^":e=>Math.pow(10,e)},G={num:e=>e,f32:Math.fround,i32:e=>e|0,u32:e=>e>>>0};function qt(e,t,n,o){switch(e){case"and":return G[t](n&o);case"or":return G[t](n|o);case"xor":return G[t](n^o);case"left":return G[t](n<<o);case"right":return t==="i32"?n>>o:n>>>o}}function Dt({program:e,bindings:t}){let n={outer:[],functions:[],arrays:[]};for(let a of e.functions)n.functions.push(zt(a,n));let o=zt(e,n),i=[];return({start:a,count:s,items:u,args:r,outer:l,arrays:p=[]})=>{let h=new Float64Array(s);n.outer=l,n.arrays=p;for(let d=0;d<s;d++){t.forEach((c,g)=>{i[g]=c==="index"?a+d:c==="item"?u?u[d]:a+d:r[c.arg]});try{h[d]=o(i)}catch(c){if(c===Se)return{fault:a+d};if(c===jt)return{fault:a+d,outside:!0};throw c}}return{values:h}}}var Se=Symbol("A number that cannot be used"),jt=Symbol("A place that an array does not have"),I=e=>e!==e?0:e;function rt(e){if(e!==e)throw Se;return e}function Vt(e){if(!Number.isFinite(e))throw Se;return e}function Jn(e){if(!Number.isInteger(e))throw Se;return e}function tt(e,t){if(!(Number.isInteger(e)&&e>=0&&e<t))throw jt;return e}function zt({params:e,locals:t,body:n},o){let i=new Float64Array(e.length+t.length),a=fe(n,e.length,o);return s=>(i.set(s),i.fill(0,e.length),Vt(a(i)))}function fe(e,t,n){let o=e.map(i=>er(i,t,n));return i=>{for(let a of o){let s=a(i);if(s!==void 0)return s}}}function er(e,t,n){let o=i=>Kt(i,t,n);switch(e.op){case"set":{let i=o(e.value),a=t+e.index;return s=>{s[a]=i(s)}}case"if":{let i=o(e.condition),a=fe(e.then,t,n),s=fe(e.otherwise,t,n);return u=>i(u)?a(u):s(u)}case"until":{let i=o(e.condition),a=fe(e.body,t,n);return s=>{for(;!i(s);){let u=a(s);if(u!==void 0)return u}}}case"repeat":{let i=o(e.times),a=fe(e.body,t,n);return s=>{for(let u=I(i(s));u>=.5;u--){let r=a(s);if(r!==void 0)return r}}}case"return":return o(e.value)}}function Kt(e,t,n){let o=s=>Kt(s,t,n);switch(e.op){case"const":{let{value:s}=e;return()=>s}case"true":return()=>1;case"false":return()=>0;case"param":{let{index:s}=e;return u=>u[s]}case"local":{let s=t+e.index;return u=>u[s]}case"number":return o(e.value);case"convert":{let s=o(e.value),u=G[e.type];return r=>u(s(r))}case"outer":{let{index:s}=e;return()=>n.outer[s]}case"size":{let{array:s,what:u}=e;return()=>{let r=n.arrays[s];return u==="length"?r.numbers.length:r[u]}}case"read":{let{array:s,channel:u}=e,[r,l]=e.at.map(o);return l?p=>{let{numbers:h,rows:d,columns:c}=n.arrays[s],g=tt(r(p),d)*c+tt(l(p),c);return h[u===void 0?g:g*4+u]}:p=>{let{numbers:h}=n.arrays[s];return h[tt(r(p),h.length)]}}case"checked":{let s=o(e.value);return e.whole?u=>Jn(s(u)):u=>Vt(s(u))}case"call":{let s=n.functions[e.index],u=e.args.map(o);return r=>s(u.map(l=>l(r)))}case"not":{let s=o(e.value);return u=>s(u)^1}case"math":{let s=o(e.value),u=ke[e.name],r=G[e.type??"num"];return l=>r(u(I(s(l))))}}let i=o(e.left),a=o(e.right);if(e.op==="bits"){let{name:s,type:u}=e;return r=>qt(s,u,i(r),a(r))}if("type"in e&&e.type){let s=G[e.type],u=P(e.type);switch(e.op){case"add":return r=>s(I(i(r))+I(a(r)));case"subtract":return r=>s(I(i(r))-I(a(r)));case"multiply":return u?r=>s(Math.imul(i(r),a(r))):r=>s(I(i(r))*I(a(r)));case"divide":return r=>s(I(i(r))/I(a(r)));case"mod":return u?r=>s(rt(oe(i(r),a(r)))):r=>s(oe(I(i(r)),I(a(r))))}}switch(e.op){case"add":return s=>I(i(s))+I(a(s));case"subtract":return s=>I(i(s))-I(a(s));case"multiply":return s=>I(i(s))*I(a(s));case"divide":return s=>I(i(s))/I(a(s));case"mod":return s=>oe(I(i(s)),I(a(s)));case"lt":return s=>nt(i(s),a(s),(u,r)=>u<r);case"gt":return s=>nt(i(s),a(s),(u,r)=>u>r);case"equals":return s=>nt(i(s),a(s),(u,r)=>u===r);case"and":return s=>i(s)&a(s);case"or":return s=>i(s)|a(s)}}function nt(e,t,n){return rt(e),rt(t),n(e,t)?1:0}var O=124,en=125,z=127,k=64,y=32,K=33,q=34,pe=16,v=11,tr=15,H=0,ut=2,ct=3,D=4,Ht=5,lt=12,ft=13,me=27,S=65,ot=69,nr=78,ie=106,de=113,mt=114,pt=97,he=98,dt=99,rr=100,st=102,yt=160,be=161,or=166,j=183,Oe={abs:153,ceiling:155,floor:156,sqrt:159},sr={add:yt,subtract:be,multiply:162,divide:163},Yt={lt:dt,gt:rr,equals:pt},tn=187,ar=182,ir=91,Qt=92,Xt={abs:139,ceiling:141,floor:142,sqrt:145},Zt={add:146,subtract:147,multiply:148,divide:149},ur=71,ht=72,nn=107,rn=115,cr=111,lr=112,Jt={add:ie,subtract:nn,multiply:108},fr={i32:{lt:ht,gt:74,equals:70},u32:{lt:73,gt:75,equals:70}},at={and:de,or:mt,xor:rn,left:116},mr=153,Ne=170,on=171,Le=184,se={num:[],f32:[tn],i32:[j],u32:[Le],bool:[j]},ae={num:[],f32:[ar],i32:[Ne],u32:[on],bool:[Ne]},pr={f64:{size:3,code:[43,3,0]},f32:{size:2,code:[42,2,0,tn]},i32:{size:2,code:[40,2,0,j]},u32:{size:2,code:[40,2,0,Le]},i16:{size:1,code:[46,1,0,j]},u16:{size:1,code:[47,1,0,j]},i8:{size:0,code:[44,0,0,j]},u8:{size:0,code:[45,0,0,j]}},ye=["address","length","rows","columns"],dr=65536;function hr(e){let{program:t,bindings:n,arrays:o=[]}=e;if(V(t))return br({program:t,bindings:n});let i=[],a=(l,p,h)=>{let d=i.findIndex(c=>c.name===l);return d>=0?d:i.push({name:l,arity:p,apply:h})-1},s=[...t.functions,t],u=()=>s.map(l=>({params:l.params.map(({type:p})=>bt(p)),results:[bt(l.result)],body:yr(l,a,p=>i.length+p,t.outer,o)}));u();let r=u();return{bytes:sn(e,r,i,s.length-1,t.outer),imports:Object.fromEntries(i.map(({name:l,apply:p})=>[l,p]))}}function br({program:e,bindings:t}){let n=vt(e.source),o=n.length===1?0:n.findIndex(({name:d})=>d==="$kernel");if(o<0)throw E(n.length?"One of the functions must have the name $kernel.":"There is no function.");let{params:i,results:a,line:s}=n[o],u=ne(i,a.join(" ")),r=ne(e.params.map(({type:d})=>Ke[d]),Ke[e.result]);if(u!==r)throw E(`The function is ${u}, but its definition needs ${r}.`,s);let l=n.map(d=>({params:d.params.map(c=>te[c]),results:d.results.map(c=>te[c]),body:xt(d.locals.map(c=>te[c]),d.code)})),p={end:0};return{bytes:sn({program:e,bindings:t},l,[],o,0,p),imports:{},lineAt(d){let c=p.end;for(let g=n.length-1;g>=0;g--){let $=c-l[g].body.length,{code:A,lines:_,line:R}=n[g];if(d>=$)return _.filter(({at:w})=>c-1-A.length+w<=d).at(-1)?.line??R;c=$}}}}var bt=e=>e==="num"?O:e==="f32"?en:z;function sn({program:{params:e,result:t},bindings:n,arrays:o=[]},i,a,s,u,r){let l=n.reduce((w,b)=>typeof b=="object"?Math.max(w,b.arg+1):w,0),p=4+l+u,h=Array.from({length:u},(w,b)=>b),d=[y,1,y,...m(p),j,yt],c=n.flatMap((w,b)=>[...w==="index"?d:w==="item"?[y,2,43,3,0]:[y,...m(4+w.arg)],...ae[e[b].type]]),g=(w,b)=>[y,...m(w),S,b,ie,K,...m(w)],$=!r||!["num","f32"].includes(t)?[]:[q,...m(p+1),y,...m(p+1),be,...W(0),he,D,k,H,v,y,...m(p+1)],A=xt([z,O],[...h.flatMap(w=>[y,...m(4+l+w),36,...m(1+w)]),ut,k,ct,k,y,...m(p),y,0,nr,ft,1,y,...m(p),36,0,y,3,...c,pe,...m(a.length+s),...se[t],...$,57,3,0,...g(2,8),...g(3,8),...g(p,1),lt,0,v,v]),_=[Ue([O],[O]),Ue([O,O],[O]),...i.map(w=>Ue(w.params,w.results)),Ue([z,O,z,z,...Array(l+u).fill(O)],[])],R=new Uint8Array([0,97,115,109,1,0,0,0,...X(1,_),...X(2,a.map(({name:w,arity:b})=>[...Q("m"),...Q(w),0,b-1])),...X(3,[...i,"map"].map((w,b)=>m(2+b))),...X(5,[[0,1]]),...X(6,[[z,1,S,0,v],...h.map(()=>[O,1,...W(0),v]),...Array.from({length:1+o.length*ye.length},()=>[z,1,S,0,v])]),...X(7,[[...Q("map"),0,...m(a.length+i.length)],[...Q("memory"),2,0],[...Q("at"),3,0],[...Q("outside"),3,...m(1+u)],...o.flatMap((w,b)=>ye.map((Z,B)=>[...Q(`${Z}${b}`),3,...m(an(u,b,B))]))]),...X(10,[...i.map(({body:w})=>w),A])]);return r&&(r.end=R.length-A.length),R}var an=(e,t,n)=>2+e+t*ye.length+n;function yr({params:e,locals:t,body:n},o,i,a,s){let u=e.length,r=u+t.length,l=r+1,p=r+2,h=r+3,d=r+4,c=r+5,g=0,$=f=>{let x=b(f);return T(f)==="f32"?[...x,q,...m(h),y,...m(h),Zt.subtract,...it(0),Qt,D,k,H,v,y,...m(h)]:T(f)!=="num"?x:[...x,q,...m(r),y,...m(r),be,...W(0),he,D,k,H,v,y,...m(r)]},A=f=>{let x=b(f);return Fe(f)?x:T(f)==="f32"?[...x,K,...m(h),y,...m(h),...it(0),y,...m(h),y,...m(h),ir,me]:[...x,K,...m(r),y,...m(r),...W(0),y,...m(r),y,...m(r),pt,me]},_=(f,x)=>[35,...m(an(a,f,ye.indexOf(x)))],R=(f,x,M)=>[...b(f),q,...m(r),...W(0),st,y,...m(r),..._(x,M),Le,dt,de,y,...m(r),Oe.floor,y,...m(r),pt,de,ot,D,k,S,1,36,...m(1+a),H,v,y,...m(r),on],w=f=>[...A(f),...se[T(f)]];function b(f){switch(f.op){case"const":return f.type==="f32"?it(f.value):f.type==="i32"||f.type==="u32"?gr(f.value):W(f.value);case"true":return[S,1];case"false":return[S,0];case"param":return[y,...m(f.index)];case"local":return[y,...m(u+f.index)];case"number":return[...b(f.value),...P(T(f))?[]:[j,...ae[T(f)]]];case"convert":return Z(f.value,f.type);case"outer":return[35,...m(1+f.index)];case"size":return[..._(f.array,f.what),Le];case"read":{let{array:x,at:[M,xe],channel:we}=f,{size:Ee,code:Ae}=pr[s[x]];return[..._(x,"address"),...xe?[...R(M,x,"rows"),..._(x,"columns"),Jt.multiply,...R(xe,x,"columns"),ie]:R(M,x,"length"),...we===void 0?[]:[S,2,at.left,S,we,ie],S,Ee,at.left,ie,...Ae]}case"checked":return[...$(f.value),...f.whole?T(f)==="f32"?[Xt.floor,y,...m(h),Qt,D,k,H,v,y,...m(h)]:[Oe.floor,y,...m(r),he,D,k,H,v,y,...m(r)]:[]];case"call":return[...f.args.flatMap(b),pe,...m(i(f.index))];case"not":return[...b(f.value),ot];case"and":return[...b(f.left),...b(f.right),de];case"or":return[...b(f.left),...b(f.right),mt];case"add":case"subtract":case"multiply":case"divide":return[...A(f.left),...A(f.right),P(T(f))&&f.op!=="divide"?Jt[f.op]:T(f)==="f32"?Zt[f.op]:sr[f.op]];case"mod":{let x=T(f);return x==="u32"?[...b(f.left),...b(f.right),lr]:x==="i32"?[...b(f.left),...b(f.right),q,...m(d),cr,q,...m(c),y,...m(d),ie,y,...m(c),y,...m(c),S,0,ur,y,...m(c),y,...m(d),rn,S,0,ht,de,me]:[...w(f.left),...w(f.right),pe,...m(o("mod",2,oe)),...ae[x]]}case"bits":return[...b(f.left),...b(f.right),f.name==="right"?f.type==="i32"?117:118:at[f.name]];case"math":{let x=T(f);if(P(x))return[S,0,...b(f.value),q,...m(c),nn,y,...m(c),y,...m(c),S,0,ht,me];let M=(x==="f32"?Xt:Oe)[f.name];return M!==void 0?[...A(f.value),M]:f.name==="round"?[...w(f.value),q,...m(l),Oe.floor,q,...m(p),...W(1),yt,y,...m(p),y,...m(l),y,...m(p),be,...W(.5),st,me,y,...m(l),or,...ae[x]]:[...w(f.value),pe,...m(o(f.name,1,ke[f.name])),...ae[x]]}case"lt":case"gt":case"equals":{let x=T(f.left);if(P(x))return[...b(f.left),...b(f.right),fr[x][f.op]];let M=[...b(f.left),...se[x],...b(f.right),...se[x]];return Fe(f.left)&&Fe(f.right)?[...M,Yt[f.op]]:[...M,K,...m(l),K,...m(r),y,...m(r),y,...m(r),he,y,...m(l),y,...m(l),he,mt,D,k,H,v,y,...m(r),y,...m(l),Yt[f.op]]}}}function Z(f,x){let M=T(f);return P(x)?P(M)?b(f):[...b(f),...se[M],q,...m(r),mr,...W(2**31),dt,D,z,y,...m(r),Ne,Ht,y,...m(r),pe,...m(o("i32",1,G.i32)),Ne,v]:M===x?b(f):[...b(f),...se[M],...ae[x]]}let B=f=>f.flatMap(ge);function ge(f){switch(f.op){case"set":return[...b(f.value),K,...m(u+f.index)];case"if":return[...b(f.condition),D,k,...B(f.then),...f.otherwise.length?[Ht,...B(f.otherwise)]:[],v];case"until":return[ut,k,ct,k,...b(f.condition),ft,1,...B(f.body),lt,0,v,v];case"repeat":{let x=c+1+g++;return[...A(f.times),K,...m(x),ut,k,ct,k,y,...m(x),...W(.5),st,ot,ft,1,...B(f.body),y,...m(x),...W(1),be,K,...m(x),lt,0,v,v]}case"return":return[...$(f.value),tr]}}let J=B(n);return xt([...t.map(bt),O,O,O,en,z,z,...Array(g).fill(O)],[...J,H])}function gt(e){let{bytes:t,imports:n}=hr(e),{exports:o}=new WebAssembly.Instance(new WebAssembly.Module(t),{m:n}),i=o.memory,a=o.at,s=o.map,u=d=>o[d],r,l=0,p=d=>{let c=Math.ceil((d-i.buffer.byteLength)/dr);c>0&&i.grow(c)},h=d=>{let{addresses:c,size:g}=le(d,({numbers:$})=>Math.ceil($.byteLength/8)*8);l=g,p(l),d.forEach(({numbers:$,rows:A,columns:_},R)=>{new Uint8Array(i.buffer).set(new Uint8Array($.buffer,$.byteOffset,$.byteLength),c[R]),[c[R],$.length,A,_].forEach((w,b)=>{u(`${ye[b]}${R}`).value=w})}),r=d};return({start:d,count:c,items:g,args:$,outer:A,arrays:_})=>{_&&_!==r&&h(_);let R=c*8;if(p(l+R*2),e.bindings.includes("item")){let w=new Float64Array(i.buffer,l,c);if(g)w.set(g);else for(let b=0;b<c;b++)w[b]=d+b}try{s(c,d,l,l+R,...$,...A)}catch(w){if(w instanceof WebAssembly.RuntimeError){let b=u("outside").value===1;return u("outside").value=0,{fault:d+a.value,...b?{outside:b}:{}}}throw w}return{values:new Float64Array(i.buffer,l+R,c).slice()}}}function Fe(e){return["const","param","number","outer","checked","call","read","size"].includes(e.op)?!0:e.op==="convert"?Fe(e.value)||P(e.type):P(T(e))?!0:e.op==="math"&&["abs","floor","ceiling","round"].includes(e.name)}function m(e){let t=[];do{let n=e&127;e>>>=7,t.push(e?n|128:n)}while(e);return t}var W=e=>[68,...new Uint8Array(new Float64Array([e]).buffer)],it=e=>[67,...new Uint8Array(new Float32Array([e]).buffer)];function gr(e){let t=[S];for(e|=0;;){let n=e&127;if(e>>=7,e===(n&64?-1:0))return[...t,n];t.push(n|128)}}var Q=e=>{let t=[...e].map(n=>n.charCodeAt(0));return[...m(t.length),...t]},Ue=(e,t)=>[96,...m(e.length),...e,...m(t.length),...t];function xt(e,t){let n=[...m(e.length),...e.flatMap(o=>[1,o]),...t,v];return[...m(n.length),...n]}function X(e,t){if(t.length===0)return[];let n=[...m(t.length),...t.flat()];return[e,...m(n.length),...n]}function xr(){let e=new Map,t=new Map;return{forget(n){let o=t.get(n);o&&Xe(o),t.delete(n)},async run({id:n,prepare:o,range:i,task:a,arrays:s,limitMs:u}){let r=e.get(n);if(!r){if(!o)throw new Error("The kernel was not sent.");r=wr(o.kernel,o.engine),e.set(n,r)}a!==void 0&&s&&t.set(a,s);let l=a===void 0?void 0:t.get(a),p=performance.now(),h;try{h=await r.run(l?{...i,arrays:l}:i,u)}catch(c){if(!(c instanceof L))throw c;h={failed:c.code,message:c.message}}let d={...h,engine:r.engine,ms:performance.now()-p};return"values"in d?ze(d,[d.values.buffer]):d}}}function wr(e,t){if(t==="webgpu")return{engine:"webgpu",run:Bt(e)};if(V(e.program))return{engine:"wasm",run:gt(e)};if(t!=="js")try{return{engine:"wasm",run:gt(e)}}catch(n){if(t==="wasm")throw new Error(`WebAssembly cannot be used here: ${String(n)}`)}return{engine:"js",run:Dt(e)}}var un=()=>Me(xr());un();})();\n/*! Bundled license information:\n\ncomlink/dist/esm/comlink.mjs:\n  (**\n   * @license\n   * Copyright 2019 Google LLC\n   * SPDX-License-Identifier: Apache-2.0\n   *)\n*/\n';
 
 // src/make-worker.ts
 function makeWorker() {
@@ -2949,7 +3152,7 @@ function checkSinglePrecision(program, input, args, outer, bindings) {
     if (fits(value)) return;
     throw new ComputeError(
       "INVALID_INPUT",
-      `${what} is ${value}. WebGPU works with 32-bit numbers, which hold whole numbers only up to ${LARGEST_WHOLE}.`,
+      `${typeof what === "string" ? what : what()} is ${value}. WebGPU works with 32-bit numbers, which hold whole numbers only up to ${LARGEST_WHOLE}.`,
       item === void 0 ? {} : { item }
     );
   };
@@ -2957,7 +3160,10 @@ function checkSinglePrecision(program, input, args, outer, bindings) {
     if (plain((given) => typeof given === "object" && given.arg === at)) check(value, "An argument");
   });
   for (const value of outer) check(value, "A variable");
-  if ("items" in input && plain((given) => given === "item")) input.items.forEach((value, index) => check(value, `Item ${index} (from 0)`, index));
+  if ("items" in input && plain((given) => given === "item")) {
+    const { items } = input;
+    for (let index = 0; index < items.length; index++) if (!fits(items[index])) check(items[index], () => `Item ${index} (from 0)`, index);
+  }
   if (isHandwritten(program)) return;
   for (const { body } of [...program.functions, program]) {
     JSON.stringify(body, (_, node) => {
@@ -3137,40 +3343,40 @@ var ComputeExtension = class {
       this.timeoutMs = seconds * 1e3;
     });
   }
-  setBuffer({ BUFFER, NUMBERS, TYPE }) {
+  setBuffer({ BUFFER: BUFFER2, NUMBERS, TYPE }) {
     this.attempt(() => {
       const type = NUMBER_TYPES[this.scratch.Cast.toString(TYPE)] ?? "num";
       const given = this.itemsOf({ ITEMS: NUMBERS });
       const input = readItems(given, { rule: "number", type }, MAX_BUFFER);
-      if ("items" in input) this.buffers.set(this.scratch.Cast.toString(BUFFER), type, input.items, shapeOf(given));
+      if ("items" in input) this.buffers.set(this.scratch.Cast.toString(BUFFER2), type, input.items, shapeOf(given));
     });
   }
-  buffer({ BUFFER }) {
-    return JSON.stringify({ $buffer: this.scratch.Cast.toString(BUFFER) });
+  buffer({ BUFFER: BUFFER2 }) {
+    return JSON.stringify({ $buffer: this.scratch.Cast.toString(BUFFER2) });
   }
   /** For the blocks of TurboWarp-Arrays and the tasks of TurboWarp-Parallel. */
-  bufferArray({ BUFFER }, util) {
+  bufferArray({ BUFFER: BUFFER2 }, util) {
     let array = "";
     this.attempt(() => {
-      array = JSON.stringify(this.buffers.toArray(this.scratch.Cast.toString(BUFFER), util.target.id));
+      array = JSON.stringify(this.buffers.toArray(this.scratch.Cast.toString(BUFFER2), util.target.id));
     });
     return array;
   }
-  bufferItem({ BUFFER, INDEX }) {
-    return this.buffers.item(this.scratch.Cast.toString(BUFFER), this.scratch.Cast.toNumber(INDEX));
+  bufferItem({ BUFFER: BUFFER2, INDEX }) {
+    return this.buffers.item(this.scratch.Cast.toString(BUFFER2), this.scratch.Cast.toNumber(INDEX));
   }
-  bufferLength({ BUFFER }) {
-    return this.buffers.length(this.scratch.Cast.toString(BUFFER));
+  bufferLength({ BUFFER: BUFFER2 }) {
+    return this.buffers.length(this.scratch.Cast.toString(BUFFER2));
   }
-  replaceItem({ BUFFER, INDEX, VALUE }) {
+  replaceItem({ BUFFER: BUFFER2, INDEX, VALUE }) {
     this.attempt(() => this.buffers.replace(
-      this.scratch.Cast.toString(BUFFER),
+      this.scratch.Cast.toString(BUFFER2),
       this.scratch.Cast.toNumber(INDEX),
       this.scratch.Cast.toNumber(VALUE)
     ));
   }
-  deleteBuffer({ BUFFER }) {
-    this.buffers.delete(this.scratch.Cast.toString(BUFFER));
+  deleteBuffer({ BUFFER: BUFFER2 }) {
+    this.buffers.delete(this.scratch.Cast.toString(BUFFER2));
   }
   attempt(work) {
     this.error = "";
@@ -3252,12 +3458,27 @@ var ComputeExtension = class {
   }
   request(args, given, targetId, max) {
     const engine = readEngine(this.scratch.Cast.toString(args.ENGINE));
-    const { source, program, outer: variables } = this.programFor(args.FUNCTION, engine, targetId);
+    const { source, program, outer: variables, arrays: sources } = this.programFor(args.FUNCTION, engine, targetId);
     const { bindings, args: values, itemRule } = bindArguments(source, program.params, args.ARGS, "count" in given);
     const outer = variables.map((variable) => this.read(variable));
     const input = readItems(given, itemRule, max);
     if (engine === "webgpu") checkSinglePrecision(program, input, values, outer, bindings);
-    return { request: { kernel: { program, bindings }, input, args: values, outer, engine, timeoutMs: this.timeoutMs }, program, source };
+    const arrays = this.readArrays(sources, engine === "webgpu");
+    if (engine === "webgpu") checkGpuBytes(arrays);
+    const reading = arrays.length > 0;
+    return {
+      request: {
+        kernel: { program, bindings, ...reading ? { arrays: arrays.map(({ kind }) => kind) } : {} },
+        input,
+        args: values,
+        outer,
+        ...reading ? { arrays } : {},
+        engine,
+        timeoutMs: this.timeoutMs
+      },
+      program,
+      source
+    };
   }
   /** What was written by hand for the engine comes before the blocks. */
   programFor(name, engine, targetId) {
@@ -3266,11 +3487,11 @@ var ComputeExtension = class {
     const written = engine === "js" ? void 0 : this.implementations.get(implementationKey(source, language));
     if (!written) return this.convert(name, targetId);
     if ("error" in written) throw written.error;
-    return { source, program: handwritten(source, language, written.source), outer: [] };
+    return { source, program: handwritten(source, language, written.source), outer: [], arrays: [] };
   }
   /** The outcome of a task that is done, in the buffer if there is one. */
   keep(values, program, source, into2, shape) {
-    const item = program.result !== "bool" && source.returns?.type === "integer" ? values.findIndex((value) => !Number.isInteger(value)) : -1;
+    const item = ["num", "f32"].includes(program.result) && source.returns?.type === "integer" ? firstFraction(values) : -1;
     if (item >= 0) {
       return { state: "failed", error: describe(new ComputeError("NUMERIC", `Item ${item} (from 0) gives ${values[item]}, not a whole number.`, { item })) };
     }
@@ -3342,6 +3563,19 @@ var ComputeExtension = class {
     }
     return number2;
   }
+  /** The arrays as they are now. One that is read under two names is copied once. */
+  readArrays(sources, gpu) {
+    const copies = /* @__PURE__ */ new Map();
+    return sources.map((source) => {
+      const { name, variable } = source;
+      const value = variable && this.runtime?.getTargetById(variable.targetId)?.lookupVariableById(variable.id)?.value;
+      const found = variable ? this.buffers.given(value) : this.buffers.get(name);
+      if (!found) throw noBuffer(name);
+      const taken = snapshot(source, found, gpu, copies.get(found.numbers));
+      copies.set(found.numbers, taken);
+      return taken;
+    });
+  }
   port() {
     return this.runtime?.[FUNCTION_CALLS_PORT];
   }
@@ -3352,6 +3586,10 @@ var ComputeExtension = class {
     }
   }
 };
+function firstFraction(values) {
+  for (let index = 0; index < values.length; index++) if (!Number.isInteger(values[index])) return index;
+  return -1;
+}
 var shapeOf = (given) => "buffer" in given ? given.buffer.shape : void 0;
 var implementationKey = ({ blockId }, language) => `${language} ${blockId}`;
 function readEngine(value) {

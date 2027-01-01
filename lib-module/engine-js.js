@@ -5,14 +5,15 @@ import { bitOperation, fit, scratchMath, scratchMod } from './scratch-math.js';
  * generation, so it also works on a page that forbids `eval` and WebAssembly.
  */
 export function createJsEngine({ program, bindings }) {
-    const scope = { outer: [], functions: [] };
+    const scope = { outer: [], functions: [], arrays: [] };
     for (const called of program.functions)
         scope.functions.push(compileFunction(called, scope));
     const main = compileFunction(program, scope);
     const values = [];
-    return ({ start, count, items, args, outer }) => {
+    return ({ start, count, items, args, outer, arrays = [] }) => {
         const results = new Float64Array(count);
         scope.outer = outer;
+        scope.arrays = arrays;
         for (let at = 0; at < count; at++) {
             bindings.forEach((binding, index) => {
                 values[index] = binding === 'index' ? start + at
@@ -24,6 +25,8 @@ export function createJsEngine({ program, bindings }) {
             catch (error) {
                 if (error === FAULT)
                     return { fault: start + at };
+                if (error === OUTSIDE)
+                    return { fault: start + at, outside: true };
                 throw error;
             }
         }
@@ -31,6 +34,7 @@ export function createJsEngine({ program, bindings }) {
     };
 }
 const FAULT = Symbol('A number that cannot be used');
+const OUTSIDE = Symbol('A place that an array does not have');
 const clean = (value) => (value !== value ? 0 : value);
 function known(value) {
     if (value !== value)
@@ -45,6 +49,11 @@ function finite(value) {
 function whole(value) {
     if (!Number.isInteger(value))
         throw FAULT;
+    return value;
+}
+function place(value, size) {
+    if (!(Number.isInteger(value) && value >= 0 && value < size))
+        throw OUTSIDE;
     return value;
 }
 function compileFunction({ params, locals, body: statements }, scope) {
@@ -135,6 +144,21 @@ function compileExpression(expression, firstLocal, scope) {
         case 'outer': {
             const { index } = expression;
             return () => scope.outer[index];
+        }
+        case 'size': {
+            const { array, what } = expression;
+            return () => { const read = scope.arrays[array]; return what === 'length' ? read.numbers.length : read[what]; };
+        }
+        case 'read': {
+            const { array, channel } = expression;
+            const [first, second] = expression.at.map(compile);
+            if (!second)
+                return (values) => { const { numbers } = scope.arrays[array]; return numbers[place(first(values), numbers.length)]; };
+            return (values) => {
+                const { numbers, rows, columns } = scope.arrays[array];
+                const at = place(first(values), rows) * columns + place(second(values), columns);
+                return numbers[channel === undefined ? at : at * 4 + channel];
+            };
         }
         case 'checked': {
             const value = compile(expression.value);

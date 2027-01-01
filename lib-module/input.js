@@ -43,7 +43,7 @@ export function bindArguments(source, params, text, counted) {
             return 'item';
         if (param === free[1])
             return 'index';
-        return { arg: args.push(toNumber(given[param.name], ruled(param), `Argument ${param.name}`)) - 1 };
+        return { arg: args.push(toNumber(given[param.name], ruled(param), () => `Argument ${param.name}`)) - 1 };
     });
     return { bindings, args, itemRule: ruled(free[0]) };
 }
@@ -78,32 +78,39 @@ export function readItems(given, rule, max) {
     }
     const what = (index) => `Item ${index} (from 0)`;
     if ('list' in given)
-        return { items: Float64Array.from(given.list, (item, index) => toNumber(item, rule, what(index), index)) };
+        return { items: Float64Array.from(given.list, (item, index) => toNumber(item, rule, what, index)) };
     const { type, numbers } = given.buffer;
     limit(numbers.length, max);
     if (type === rule.type && (rule.rule !== 'integer' || type !== 'num'))
-        return { items: Float64Array.from(numbers) };
-    return { items: Float64Array.from(numbers, (item, index) => toNumber(type === 'bool' ? item === 1 : item, rule, what(index), index)) };
+        return { items: new Float64Array(numbers) };
+    const items = new Float64Array(numbers.length);
+    for (let index = 0; index < items.length; index++) {
+        const item = numbers[index];
+        items[index] = toNumber(type === 'bool' ? item === 1 : item, rule, what, index);
+    }
+    return { items };
 }
 function limit(count, max) {
     if (count > max)
         throw new ComputeError('LIMIT', `${count} items are more than the ${max} a task ${max === MAX_ITEMS ? 'without a buffer ' : ''}can take.`);
 }
+/** `what` is asked only for an error, as making a text for each of millions of items takes longer than the check. */
 function toNumber(value, { rule, type }, what, item) {
+    const name = () => what(item);
     if (rule === 'boolean') {
         if (typeof value !== 'boolean')
-            throw invalid(`${what} must be true or false.`, item);
+            throw invalid(`${name()} must be true or false.`, item);
         return value ? 1 : 0;
     }
     if (typeof value !== 'number' || !Number.isFinite(value))
-        throw invalid(`${what} must be a number.`, item);
+        throw invalid(`${name()} must be a number.`, item);
     if (rule === 'integer' && !Number.isInteger(value))
-        throw invalid(`${what} must be a whole number.`, item);
+        throw invalid(`${name()} must be a whole number.`, item);
     if (type === 'bool')
         return value;
     const fitting = fit[type](value);
     // -0 is 0 as an integer.
     if (isInteger(type) ? fitting !== value : !Number.isFinite(fitting))
-        throw invalid(`${what} is ${value}, which does not fit into ${type}.`, item);
+        throw invalid(`${name()} is ${value}, which does not fit into ${type}.`, item);
     return fitting;
 }

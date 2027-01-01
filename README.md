@@ -10,6 +10,8 @@ Run a function made of blocks on thousands of numbers at once. The blocks are co
 
 [Compare JavaScript, WebAssembly and WebGPU side by side](https://kubohiroya.github.io/turbowarp-plus-editor/editor.html?lang=en&project_url=https%3A%2F%2Fkubohiroya.github.io%2Fturbowarp-compute%2Fsamples%2Fmandelbrot-compare.sb3) · [Download the SB3](https://kubohiroya.github.io/turbowarp-compute/samples/mandelbrot-compare.sb3): choose width, height and limit, and the green flag starts all three at once. Press 1 to run them one after another, which gives the times of each engine alone.
 
+[Blur a photo, reading the pixels around each one](https://kubohiroya.github.io/turbowarp-plus-editor/editor.html?lang=en&project_url=https%3A%2F%2Fkubohiroya.github.io%2Fturbowarp-compute%2Fsamples%2Fphoto-blur.sb3)
+
 ## What it does
 
 1. Define a function with [TurboWarp-Named-Functions](https://github.com/kubohiroya/turbowarp-named-functions) that takes numbers or booleans and returns one.
@@ -38,6 +40,7 @@ The function that receives the results runs like any other script. To draw thous
 - Thread variables of the Temporary Variables extension: set, change, and read
 - Reading an ordinary variable that holds a number. Every item sees the value it had when the task started.
 - `call` blocks with one input for each argument, if the other function can be converted too and no function calls itself
+- The blocks of TurboWarp-Arrays that read a number or the size of an array, see [Read arrays inside a function](#read-arrays-inside-a-function).
 
 Anything else is refused, and the error names the block: setting ordinary variables, lists, text, random numbers, sprites, calls that take JSON. So is a way through the function without `return`, and a thread variable that may be read before it is set.
 
@@ -88,7 +91,7 @@ start computing [smooth] for (buffer [map]) arguments [{}] on [auto] into buffer
 
 - The items are a JSON array, `buffer [name]`, an array of TurboWarp-Arrays, or a count. Results of one task can be the items of the next.
 - A task takes a copy of its items, and the buffer changes only when the task is done.
-- A buffer holds up to 1,048,576 numbers, and all of them together 16,777,216. They are shared by all sprites and are not saved with the project.
+- A buffer holds up to 16,777,216 numbers. All buffers and arrays of TurboWarp-Arrays together take up to 256 MiB: a number without a type takes 8 bytes, one of `f32`, `i32` or `u32` 4. So give large results a type. Buffers are shared by all sprites and are not saved with the project.
 
 ### Pictures and arrays of other extensions
 
@@ -105,6 +108,23 @@ define function [show]
 - Every number of the array is an item. In a picture, these are red, green, blue and opacity, pixel by pixel, so the number of an item says which one it is: `(number) mod 4` is 3 for an opacity.
 - The results keep the rows and columns of the array.
 - The stop button deletes arrays. Buffers stay until the project is closed.
+
+### Read arrays inside a function
+
+A function can read any number of an array, not only its own item, as for the pixels around one or the cells of a board. Put the array into a variable and use the blocks of TurboWarp-Arrays:
+
+```text
+start computing [blur] for (photo) arguments [{"reach":3}] on [auto] into buffer [blurred] then call [show]
+
+define blur (value) (number) (reach)
+  ...
+  change thread variable [sum] by (item (...) of (photo))
+```
+
+- These blocks can be used: one number by its place, by row and column, or as a channel of a pixel; the length, rows and columns of an array; and a number and the length of a buffer.
+- The array is copied when the task starts. Later changes do not reach the task, and a function cannot change an array.
+- A place that is not there ends the task with `OUTSIDE` and the number of the item, so check the edges first. An ordinary `call function` goes on with empty text there.
+- Numbers in the array have to be finite. On WebGPU, one array can have up to 16,777,216 numbers, all arrays of a task take up to 128 MiB, and whole numbers go up to 16,777,216.
 
 ### Handwritten functions
 
@@ -136,13 +156,13 @@ fn kernel(x: f32, by: f32) -> f32 { return x * by; }
 
 - The extension runs unsandboxed, because it reads the blocks of the function.
 - TurboWarp-Named-Functions 0.22.0 or newer must be in the project. With its versions from 0.30.0 on, calling a function after a task needs 0.6.1 or newer.
-- An array can have up to 100,000 items, a buffer 1,048,576; 16 tasks can wait, and a task may take 30 seconds unless `set time limit of tasks` says otherwise.
+- An array can have up to 100,000 items, a buffer 16,777,216; 16 tasks can wait, and a task may take 30 seconds unless `set time limit of tasks` says otherwise.
 - Only the `type` and `format` of an argument are checked, not other rules of its schema.
 - How it works: [design, in Japanese](docs/design.ja.md).
 
 ## Load the extension
 
-Load it unsandboxed from `https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-compute@0.6.1/dist/compute.js`. WebGPU, variables and calls need 0.2.0 or newer, number types 0.3.0, buffers and handwritten functions 0.4.0, marks in the editor 0.5.0, arrays of other extensions 0.6.0.
+Load it unsandboxed from `https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-compute@0.7.0/dist/compute.js`. WebGPU, variables and calls need 0.2.0 or newer, number types 0.3.0, buffers and handwritten functions 0.4.0, marks in the editor 0.5.0, arrays of other extensions 0.6.0, reading arrays inside a function 0.7.0.
 
 ## Block reference
 
@@ -244,7 +264,7 @@ Tasks that start afterwards, in any sprite, fail with `TIMEOUT` when they take l
 
 ### `start computing [FUNCTION] for [ITEMS] arguments [ARGS] on [ENGINE] into buffer [BUFFER] then call [THEN]`
 
-Like the other start blocks, but keeps the results in a buffer, for up to 1,048,576 items. The items are a JSON array, `buffer [BUFFER]`, an array of TurboWarp-Arrays, or a count, where every item is its own number from 0. The function to call afterwards gets the name of the buffer as `result`, or empty text after an error. The buffer changes only when the task is done.
+Like the other start blocks, but keeps the results in a buffer, for up to 16,777,216 items. The items are a JSON array, `buffer [BUFFER]`, an array of TurboWarp-Arrays, or a count, where every item is its own number from 0. The function to call afterwards gets the name of the buffer as `result`, or empty text after an error. The buffer changes only when the task is done.
 
 | Property | Value |
 |---|---|

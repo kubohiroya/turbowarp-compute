@@ -27,10 +27,20 @@ export interface OuterVariable {
     id: string;
     name: string;
 }
+/** An array that is read when a task starts: what a variable refers to then, or a buffer. */
+export interface ArraySource {
+    name: string;
+    variable?: OuterVariable;
+    /** Some block asks for rows and columns, or for a picture. */
+    table: boolean;
+    picture: boolean;
+}
 export interface Lowered {
     program: Program;
     /** The variables behind `outer`, in that order. */
     outer: readonly OuterVariable[];
+    /** The arrays behind `read` and `size`, in that order. */
+    arrays: readonly ArraySource[];
 }
 /** The arguments of a function in the order of its definition, as this extension can pass them. */
 export declare function parametersOf(source: Pick<FunctionSource, 'name' | 'parameters'>): Program['params'];

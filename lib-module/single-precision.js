@@ -13,14 +13,18 @@ export function checkSinglePrecision(program, input, args, outer, bindings) {
     const check = (value, what, item) => {
         if (fits(value))
             return;
-        throw new ComputeError('INVALID_INPUT', `${what} is ${value}. WebGPU works with 32-bit numbers, which hold whole numbers only up to ${LARGEST_WHOLE}.`, item === undefined ? {} : { item });
+        throw new ComputeError('INVALID_INPUT', `${typeof what === 'string' ? what : what()} is ${value}. WebGPU works with 32-bit numbers, which hold whole numbers only up to ${LARGEST_WHOLE}.`, item === undefined ? {} : { item });
     };
     args.forEach((value, at) => { if (plain((given) => typeof given === 'object' && given.arg === at))
         check(value, 'An argument'); });
     for (const value of outer)
         check(value, 'A variable');
-    if ('items' in input && plain((given) => given === 'item'))
-        input.items.forEach((value, index) => check(value, `Item ${index} (from 0)`, index));
+    if ('items' in input && plain((given) => given === 'item')) {
+        const { items } = input;
+        for (let index = 0; index < items.length; index++)
+            if (!fits(items[index]))
+                check(items[index], () => `Item ${index} (from 0)`, index);
+    }
     if (isHandwritten(program))
         return;
     for (const { body } of [...program.functions, program]) {

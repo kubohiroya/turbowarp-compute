@@ -1,5 +1,6 @@
 import {isInteger, type Expression, type FunctionBody, type Statement} from './ir.js';
 import type {Kernel, RunRange} from './kernel.js';
+import type {ReadArray} from './read-arrays.js';
 import {bitOperation, fit, scratchMath, scratchMod} from './scratch-math.js';
 
 /**
@@ -7,13 +8,14 @@ import {bitOperation, fit, scratchMath, scratchMod} from './scratch-math.js';
  * generation, so it also works on a page that forbids `eval` and WebAssembly.
  */
 export function createJsEngine({program, bindings}: Kernel): RunRange {
-  const scope: Scope = {outer: [], functions: []};
+  const scope: Scope = {outer: [], functions: [], arrays: []};
   for (const called of program.functions) scope.functions.push(compileFunction(called, scope));
   const main = compileFunction(program, scope);
   const values: number[] = [];
-  return ({start, count, items, args, outer}) => {
+  return ({start, count, items, args, outer, arrays = []}) => {
     const results = new Float64Array(count);
     scope.outer = outer;
+    scope.arrays = arrays;
     for (let at = 0; at < count; at++) {
       bindings.forEach((binding, index) => {
         values[index] = binding === 'index' ? start + at
@@ -23,6 +25,7 @@ export function createJsEngine({program, bindings}: Kernel): RunRange {
         results[at] = main(values);
       } catch (error) {
         if (error === FAULT) return {fault: start + at};
+        if (error === OUTSIDE) return {fault: start + at, outside: true};
         throw error;
       }
     }
@@ -31,12 +34,14 @@ export function createJsEngine({program, bindings}: Kernel): RunRange {
 }
 
 const FAULT = Symbol('A number that cannot be used');
+const OUTSIDE = Symbol('A place that an array does not have');
 type Evaluate = (values: Float64Array) => number;
 type Called = (args: readonly number[]) => number;
 /** What the functions of a program share. */
 interface Scope {
   outer: readonly number[];
   functions: Called[];
+  arrays: readonly ReadArray[];
 }
 /** Runs statements; a number when they returned. */
 type Execute = (values: Float64Array) => number | undefined;
@@ -53,6 +58,11 @@ function finite(value: number): number {
 
 function whole(value: number): number {
   if (!Number.isInteger(value)) throw FAULT;
+  return value;
+}
+
+function place(value: number, size: number): number {
+  if (!(Number.isInteger(value) && value >= 0 && value < size)) throw OUTSIDE;
   return value;
 }
 
@@ -129,6 +139,17 @@ function compileExpression(expression: Expression, firstLocal: number, scope: Sc
     case 'number': return compile(expression.value);
     case 'convert': { const value = compile(expression.value); const into = fit[expression.type]; return (values) => into(value(values)); }
     case 'outer': { const {index} = expression; return () => scope.outer[index]!; }
+    case 'size': { const {array, what} = expression; return () => { const read = scope.arrays[array]!; return what === 'length' ? read.numbers.length : read[what]; }; }
+    case 'read': {
+      const {array, channel} = expression;
+      const [first, second] = expression.at.map(compile) as [Evaluate, Evaluate?];
+      if (!second) return (values) => { const {numbers} = scope.arrays[array]!; return numbers[place(first(values), numbers.length)]!; };
+      return (values) => {
+        const {numbers, rows, columns} = scope.arrays[array]!;
+        const at = place(first(values), rows) * columns + place(second(values), columns);
+        return numbers[channel === undefined ? at : at * 4 + channel]!;
+      };
+    }
     case 'checked': {
       const value = compile(expression.value);
       return expression.whole ? (values) => whole(value(values)) : (values) => finite(value(values));

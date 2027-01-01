@@ -110,6 +110,8 @@ export declare class ComputeExtension implements TurboWarpExtension {
     private convert;
     /** A variable that holds a number, as a number or as typed text. */
     private read;
+    /** The arrays as they are now. One that is read under two names is copied once. */
+    private readArrays;
     private port;
     private forgetOldTasks;
 }
