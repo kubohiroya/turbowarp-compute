@@ -1866,6 +1866,19 @@ function noteText(callee, error, locale) {
 // src/function-port.ts
 var FUNCTION_CALLS_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/function-calls/v1");
 var CALL_BLOCKS_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/call-blocks/v1");
+async function callFunction(port, callee, args, targetId) {
+  try {
+    if (!port.callResult) {
+      if (!port.call) throw new Error("This version of TurboWarp-Named-Functions offers no way to call it.");
+      await port.call(callee, args, targetId);
+      return void 0;
+    }
+    const result = await port.callResult(callee, args, targetId);
+    return result.ok || result.code === "CANCELLED" ? void 0 : result.message;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
 
 // src/lower.ts
 var ARITHMETIC2 = {
@@ -3279,8 +3292,8 @@ var ComputeExtension = class {
     };
     const declared = port.resolve(callee, targetId)?.parameters.properties ?? {};
     const args = Object.fromEntries(Object.entries(all).filter(([name]) => Object.hasOwn(declared, name)));
-    port.call(callee, args, targetId).catch((error) => {
-      this.error = `The function to call afterwards failed: ${error instanceof Error ? error.message : String(error)}`;
+    void callFunction(port, callee, args, targetId).then((failure) => {
+      if (failure !== void 0) this.error = `The function to call afterwards failed: ${failure}`;
     });
   }
   conversionNotes(targetId, locale) {

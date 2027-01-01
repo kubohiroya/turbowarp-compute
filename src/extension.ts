@@ -6,7 +6,7 @@ import {checkWat} from './engine-wasm.js';
 import {checkWgsl} from './engine-wgsl.js';
 import {CONVERSION_NOTES_PORT, noteText, readUses, type ConversionNote, type ConversionNotesPort} from './conversion-notes.js';
 import {ComputeError} from './errors.js';
-import {CALL_BLOCKS_PORT, FUNCTION_CALLS_PORT, type FunctionCallsPort, type FunctionSource} from './function-port.js';
+import {callFunction, CALL_BLOCKS_PORT, FUNCTION_CALLS_PORT, type FunctionCallsPort, type FunctionSource} from './function-port.js';
 import {bindArguments, MAX_ITEMS, readCount, readGiven, readItems, type GivenItems} from './input.js';
 import type {Handwritten, Program} from './ir.js';
 import {isJapanese, japaneseLabels, japaneseMenuTexts} from './japanese-labels.js';
@@ -420,8 +420,8 @@ export class ComputeExtension implements TurboWarpExtension {
     };
     const declared = port.resolve(callee, targetId)?.parameters.properties ?? {};
     const args = Object.fromEntries(Object.entries(all).filter(([name]) => Object.hasOwn(declared, name)));
-    port.call(callee, args, targetId).catch((error: unknown) => {
-      this.error = `The function to call afterwards failed: ${error instanceof Error ? error.message : String(error)}`;
+    void callFunction(port, callee, args, targetId).then((failure) => {
+      if (failure !== undefined) this.error = `The function to call afterwards failed: ${failure}`;
     });
   }
 
