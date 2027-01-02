@@ -263,6 +263,8 @@ function functionText(name, { params, locals, result, body }, argCount) {
             case 'size': return `f32(${node.what}${node.array}())`;
             case 'read': {
                 const { array, at: [first, second], channel } = node;
+                if (node.type)
+                    return `bitcast<${node.type}>(compute_data[start${array}() + place(${expression(first)}, length${array}())])`;
                 if (!second)
                     return `read${array}(place(${expression(first)}, length${array}()))`;
                 const at = `place(${expression(first)}, rows${array}()) * columns${array}() + place(${expression(second)}, columns${array}())`;

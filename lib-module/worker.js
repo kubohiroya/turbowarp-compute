@@ -1,5 +1,6 @@
 import { expose, releaseProxy, transfer } from 'comlink';
 import { fromFlags } from './collect.js';
+import { foldItems } from './fold.js';
 import { createGpuEngine, EngineError, releaseArrays } from './engine-gpu.js';
 import { createGpuGridEngine } from './engine-gpu-grid.js';
 import { createJsEngine, createJsGridEngine } from './engine-js.js';
@@ -21,7 +22,7 @@ export function createComputeWorker() {
             if (!kernel) {
                 if (!prepare)
                     throw new Error('The kernel was not sent.');
-                kernel = { ...start(prepare.kernel, prepare.engine), collect: prepare.kernel.collect };
+                kernel = { ...start(prepare.kernel, prepare.engine), collect: prepare.kernel.collect, items: prepare.kernel.fold?.items };
                 ready.set(id, kernel);
             }
             if (task !== undefined && arrays)
@@ -29,9 +30,11 @@ export function createComputeWorker() {
             const read = task === undefined ? undefined : kept.get(task);
             const before = performance.now();
             let result;
+            const folded = kernel.items && range.items ? [...(read ?? []), foldItems(kernel.items, range.items)] : undefined;
             try {
-                const given = read ? { ...range, arrays: read } : range;
-                result = grid ? await kernel.runGrid({ ...given, ...grid, items: range.items }, (steps) => { void progress?.(steps); }, limitMs)
+                const { items, ...rest } = range;
+                const given = folded ? { ...rest, arrays: folded } : read ? { ...range, arrays: read } : range;
+                result = grid ? await kernel.runGrid({ ...given, ...grid, items: items }, (steps) => { void progress?.(steps); }, limitMs)
                     : await kernel.run(given, limitMs);
                 if (kernel.collect && 'values' in result)
                     result = { found: fromFlags(result.values, range.start) };
@@ -42,6 +45,8 @@ export function createComputeWorker() {
                 result = { failed: error.code, message: error.message };
             }
             finally {
+                if (folded)
+                    releaseArrays(folded);
                 // The type stays out of the signature, as the declarations of this package cannot refer to Comlink.
                 if (progress && releaseProxy in progress)
                     progress[releaseProxy]();

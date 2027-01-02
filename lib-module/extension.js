@@ -8,12 +8,14 @@ import { CONVERSION_NOTES_PORT, noteText, readUses } from './conversion-notes.js
 import { ComputeError } from './errors.js';
 import { callFunction, CALL_BLOCKS_PORT, FUNCTION_CALLS_PORT } from './function-port.js';
 import { checkNoNeighbor, checkStep, readGrid, wholeSteps } from './grid-input.js';
-import { bindArguments, MAX_ITEMS, readCount, readGiven, readItems } from './input.js';
+import { bindArguments, MAX_ITEMS, readCount, readGiven, readItems, readValue } from './input.js';
 import { isJapanese, japaneseLabels, japaneseMenuTexts } from './japanese-labels.js';
-import { BIT_OPERATIONS, lowerFunction, NUMBER_TYPES } from './lower.js';
+import { BIT_OPERATIONS, lowerFunction, NUMBER_TYPES, ruleOf } from './lower.js';
 import { DEFAULT_TIMEOUT_MS, TaskManager } from './manager.js';
 import { makeWorker } from './make-worker.js';
 import { checkGpuBytes, snapshot } from './read-arrays.js';
+import { checkBlocks, checkCombine, checkCount, checkReduction, MAX_COUNT, submitReduction } from './reduce.js';
+import { FOLD_KINDS } from './fold.js';
 import { bitOperation, fit } from './scratch-math.js';
 import { handwritten } from './signature.js';
 import { checkSinglePrecision } from './single-precision.js';
@@ -103,6 +105,12 @@ export class ComputeExtension {
     }
     promiseSteps(args, util) {
         return this.startPromise(args, () => readGiven(args.ITEMS, this.buffers), util, { ...this.target(args), grid: this.gridOf(args) });
+    }
+    startReduce(args, util) {
+        this.startThenCall(args, () => readGiven(args.ITEMS, this.buffers), util, { reduce: args });
+    }
+    promiseReduce(args, util) {
+        return this.startPromise(args, () => readGiven(args.ITEMS, this.buffers), util, { reduce: args });
     }
     /** Only a converted function has cells around its own. */
     neighbor() {
@@ -315,14 +323,14 @@ export class ComputeExtension {
         this.error = '';
         try {
             const given = input();
-            const { request, program, source } = this.request(args, given, targetId, into ? MAX_BUFFER : MAX_ITEMS, into);
-            task.handle = this.manager.submit(request, {
+            const work = into?.reduce ? this.reduction(args, given, targetId, into.reduce) : this.each(args, given, targetId, into);
+            task.handle = work.submit({
                 onStarted: () => { task.state = 'running'; },
                 onProgress: (done, total) => { task.progress = Math.floor((done / total) * 100); },
                 onSettled: (outcome) => {
                     task.engine = outcome.stats.engine ?? '';
                     task.ms = Math.round(outcome.stats.totalMs * 10) / 10;
-                    finish(outcome.state === 'done' ? this.keep(outcome.values, program, source, into, shapeOf(given))
+                    finish(outcome.state === 'done' ? work.keep(outcome.values)
                         : { state: outcome.state, error: describe(outcome.error) });
                 }
             });
@@ -331,6 +339,49 @@ export class ComputeExtension {
             this.error = describe(error);
             queueMicrotask(() => finish({ state: 'failed', error: describe(error) }));
         }
+    }
+    /** A result for each item. */
+    each(args, given, targetId, into) {
+        const { request, program, source } = this.request(args, given, targetId, into ? MAX_BUFFER : MAX_ITEMS, into);
+        return {
+            submit: (callbacks) => this.manager.submit(request, callbacks),
+            keep: (values) => this.keep(values, program, source, into, shapeOf(given))
+        };
+    }
+    reduction(args, given, targetId, { COMBINE, INITIAL }) {
+        const engine = readEngine(this.scratch.Cast.toString(args.ENGINE)), gpu = engine === 'webgpu';
+        const make = this.programFor(args.FUNCTION, engine, targetId), combine = this.programFor(COMBINE, engine, targetId);
+        const { program } = make, { program: combined } = combine;
+        for (const each of [make, combine])
+            checkNoNeighbor(each.source, each);
+        checkBlocks(make.source, program);
+        checkBlocks(combine.source, combined);
+        checkReduction(make.source, program, combine.source, combined);
+        const { bindings, args: values, itemRule } = bindArguments(make.source, program.params, args.ARGS, 'count' in given);
+        const taken = combined.params.map(({ name }) => ruleOf(combine.source, name));
+        const initial = readValue(INITIAL, { rule: taken[0], type: combined.result }, 'The initial value');
+        const input = readItems(given, itemRule, 'count' in given ? MAX_COUNT : MAX_BUFFER);
+        if ('count' in input)
+            checkCount(make.source, program, bindings, input.count, gpu);
+        // Together, so that an array which both read is copied once.
+        const arrays = this.readArrays([...make.arrays, ...combine.arrays], gpu);
+        const made = { outer: make.outer.map((variable) => this.read(variable)), arrays: arrays.slice(0, make.arrays.length) };
+        const joined = { outer: combine.outer.map((variable) => this.read(variable)), arrays: arrays.slice(make.arrays.length) };
+        if (gpu) {
+            checkSinglePrecision(program, input, values, made.outer, bindings);
+            checkSinglePrecision(combined, { count: 0 }, [initial], joined.outer, [{ arg: 0 }]);
+            const items = 'items' in input ? [{ kind: FOLD_KINDS[itemRule.type], numbers: input.items, rows: 0, columns: 0 }] : [];
+            checkGpuBytes([...arrays, ...items]);
+        }
+        const isWhole = ({ returns }) => returns?.type === 'integer';
+        return {
+            submit: (callbacks) => submitReduction(this.manager, {
+                make: { program, ...made, bindings, args: values, itemType: itemRule.type, whole: isWhole(make.source) || taken[1] === 'integer' },
+                combine: { program: combined, ...joined, whole: isWhole(combine.source) || taken[0] === 'integer' },
+                initial, input, engine, timeoutMs: this.timeoutMs
+            }, callbacks),
+            keep: ([value]) => ({ state: 'done', result: combined.result === 'bool' ? value === 1 : value })
+        };
     }
     request(args, given, targetId, max, into) {
         const engine = readEngine(this.scratch.Cast.toString(args.ENGINE));
@@ -414,7 +465,7 @@ export class ComputeExtension {
         if (!this.runtime || !this.port())
             return [];
         const originals = this.runtime.targets.filter(({ isOriginal }) => isOriginal !== false);
-        for (const { callee, targetId: from, collect, plain } of readUses(originals, extensionConfig.id)) {
+        for (const { callee, targetId: from, collect, plain, combine } of readUses(originals, extensionConfig.id)) {
             let source;
             try {
                 source = this.port()?.resolve(callee, from);
@@ -425,6 +476,8 @@ export class ComputeExtension {
                     checkCondition(source, lowered.program);
                 if (plain)
                     checkNoNeighbor(source, lowered);
+                if (combine)
+                    checkCombine(source, lowered.program);
             }
             catch (error) {
                 // A definition that Named Functions itself refuses is for that extension to report.

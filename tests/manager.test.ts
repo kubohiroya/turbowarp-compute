@@ -4,6 +4,8 @@ import type {Progress} from '../src/grid.js';
 import type {Kernel} from '../src/kernel.js';
 import {TaskManager, type TaskManagerOptions, type TaskOutcome, type TaskRequest} from '../src/manager.js';
 import {gridPrograms, gridTask, plainSteps} from './grid-programs.js';
+import {submitReduction, type Reduction} from '../src/reduce.js';
+import {plainReduction, reduction, reductions, type ReductionName} from './reduce-programs.js';
 import {createComputeWorker, type RangeRequest, type RangeResponse} from '../src/worker.js';
 
 /** A Worker whose other end lives here and answers when the test says so. */
@@ -366,5 +368,70 @@ describe('the engine choice', () => {
 
   it('uses nothing in place of WebGPU', async () => {
     expect(await createComputeWorker().run(request('webgpu'))).toMatchObject({engine: 'webgpu', failed: 'UNAVAILABLE'});
+  });
+});
+
+describe('a reduction', () => {
+  const reduce = (to: TaskManager, given: Reduction) => {
+    let finish!: (outcome: TaskOutcome) => void;
+    const settled = new Promise<TaskOutcome>((resolve) => { finish = resolve; });
+    const handle = submitReduction(to, given, {onSettled: finish});
+    return {handle, settled};
+  };
+
+  it.each(Object.keys(reductions) as ReductionName[])('%s is the same as in plain JavaScript, whatever the number of Workers', async (name) => {
+    for (const [engine, workers] of [['js', 1], ['wasm', 1], ['wasm', 3]] as const) {
+      const to = manager({workers});
+      for (const count of [0, 1, 2, 255, 256, 257, 70_000]) {
+        const given = reduction(name, count, engine);
+        expect(await reduce(to, given).settled, `${engine} ${count}`).toMatchObject({state: 'done', values: Float64Array.of(plainReduction(given)), ...(count ? {stats: {engine}} : {})});
+      }
+    }
+  });
+
+  it('looks like one task, also when another one takes its place between two rounds', async () => {
+    const to = manager({workers: 1, maxTasks: 1});
+    const told: [number, number][] = [];
+    let other: ReturnType<typeof submit> | undefined;
+    let started = 0;
+    const outcome = await new Promise<TaskOutcome>((resolve) => {
+      submitReduction(to, reduction('pi', 1000, 'wasm'), {
+        onStarted: () => { started++; },
+        onProgress(done, total) {
+          told.push([done, total]);
+          // Runs after the round has ended and before the next one starts.
+          if (done === total) queueMicrotask(() => { other = submit(to, items(1)); });
+        },
+        onSettled: resolve
+      });
+    });
+    expect([outcome.state, (await other!.settled).state]).toEqual(['done', 'done']);
+    expect([started, told]).toEqual([1, [[1, 4], [2, 4], [3, 4], [4, 4]]]);
+  });
+
+  it('can be cancelled in any round, and has one time limit for all', async () => {
+    const to = manager({automatic: false, workers: 1});
+    const first = reduce(to, reduction('pi', 300, 'wasm'));
+    for (let index = 0; index < 2; index++) { await asked(0, index + 1); FakeWorker.all[0]!.asked[index]!.answer(); }
+    await asked(0, 3);
+    first.handle.cancel();
+    expect((await first.settled).state).toBe('cancelled');
+    const second = reduce(to, reduction('pi', 300, 'wasm', 500));
+    await asked(1);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    for (let index = 0; index < 2; index++) { await asked(1, index + 1); FakeWorker.all[1]!.asked[index]!.answer(); }
+    await asked(1, 3);
+    const outcome = await second.settled;
+    expect(outcome).toMatchObject({state: 'failed', error: {code: 'TIMEOUT', message: 'The task did not finish within 0.5 seconds.'}});
+    expect(outcome.stats.runMs).toBeLessThan(600);
+  });
+
+  it('tells among which items something went wrong', async () => {
+    const given = reduction('small', 1000, 'wasm');
+    const {items: values} = given.input as {items: Float64Array};
+    const broken = (name: 'make' | 'combine') => ({...given, [name]: {...given[name], whole: true}});
+    values.fill(2);
+    values[600] = 1;
+    expect(await reduce(manager(), broken('make')).settled).toMatchObject({state: 'failed', error: {code: 'NUMERIC', message: expect.stringContaining('One of the items 512 to 767 (from 0)') as unknown}});
   });
 });

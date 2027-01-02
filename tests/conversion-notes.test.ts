@@ -96,6 +96,15 @@ describe('the notes', () => {
     ]);
   });
 
+  it('tell that reducing needs a function of two values, also when it is written by hand', () => {
+    define(source({x: 'number'}, 'one'), 'cat', give(arg('x')));
+    define(source({x: 'number'}, 'dice'), 'dog', give({opcode: 'operator_random'}));
+    const reduce: Node = {opcode: `${ID}_startReduce`, inputs: {FUNCTION: 'dice', COMBINE: 'one', ENGINE: 'auto'}};
+    targets.push({id: 'stage', blocks: {_blocks: script(reduce, written('dice', 'wat'))}});
+    expect(notes('dog')).toHaveLength(1);
+    expect(notes('cat', 'ja')).toEqual([{blockId: 'hat', message: '関数 one を計算用に変換できません：1つにまとめるには、one の引数は「それまでの結果」と「項目」の2つでなければなりません（今は1つ）'}]);
+  });
+
   it('are gone when the function can be converted, and not repeated for clones', () => {
     define(source({x: 'number'}, 'fine'), 'cat', give(op('add', arg('x'), 1)));
     define(source({x: 'number'}, 'dice'), 'dog', give({opcode: 'operator_random'}));

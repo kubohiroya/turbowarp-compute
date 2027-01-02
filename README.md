@@ -169,6 +169,31 @@ define next (cell)
 - Tasks have a time limit. Raise it with `set time limit of tasks` for many steps.
 - Handwritten functions cannot be used with this block yet.
 
+### Reduce to one value
+
+Get only a sum, the largest value or the like, without keeping the results of all items:
+
+```text
+reduce [height] of [1000000] arguments [{"n":1000000}] with [add] from [0] on [auto] then call [show]
+
+define function [height] (i) (n)
+  return ((4 / (1 + (((i) + 0.5) / (n)) * (((i) + 0.5) / (n)))) / (n))
+
+define function [add] (so far) (value)
+  return ((so far) + (value))
+```
+
+Here `show` receives an approximation of pi as `result`.
+
+- The combining function takes the result so far and a value. The same function works with `reduce` of [TurboWarp-Collections](https://github.com/kubohiroya/turbowarp-collections).
+- Items are combined in groups, and then what the groups gave. So use a function that gives the same wherever the items are divided: adding, the largest, `or`. Subtracting does not. This is not checked.
+- The first function returns the type that the combining one takes and returns.
+- The initial value is used once, at the end. Without any items, it is the result.
+- JavaScript and WebAssembly give the same, also for fractions. As the order differs from Collections, the last digits of a fraction can too. WebGPU has 32 bits, so fractions are less exact there.
+- A count can go up to 4,294,967,295. Above 16,777,216 on WebGPU, give the argument for the number the type `u32`.
+- An error names a range of 256 items or more, not a single one.
+- Handwritten functions cannot be used here yet. For just the sum or the largest number of an array that is there already, the blocks of TurboWarp-Arrays are simpler.
+
 ### Handwritten functions
 
 `implement function [f] in [WAT] as [...]` gives a function its own WebAssembly, and `[WGSL]` its own shader. Write only the function; memory, loops over the items and buffers are added. The parameters have the order and types of the definition.
@@ -205,7 +230,7 @@ fn kernel(x: f32, by: f32) -> f32 { return x * by; }
 
 ## Load the extension
 
-Load it unsandboxed from `https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-compute@0.9.0/dist/compute.js`. WebGPU, variables and calls need 0.2.0 or newer, number types 0.3.0, buffers and handwritten functions 0.4.0, marks in the editor 0.5.0, arrays of other extensions 0.6.0, reading arrays inside a function 0.7.0, collecting numbers 0.8.0, stepping a grid 0.9.0.
+Load it unsandboxed from `https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-compute@0.10.0/dist/compute.js`. WebGPU, variables and calls need 0.2.0 or newer, number types 0.3.0, buffers and handwritten functions 0.4.0, marks in the editor 0.5.0, arrays of other extensions 0.6.0, reading arrays inside a function 0.7.0, collecting numbers 0.8.0, stepping a grid 0.9.0, reducing to one value 0.10.0.
 
 ## Block reference
 
@@ -397,6 +422,37 @@ Starts the same work and reports a promise for the name of the buffer, to use wi
 | `ARGS` | String, default: `{}` |
 | `ENGINE` | String, default: `auto` |
 | `BUFFER` | String, default: `cells` |
+
+### `reduce [FUNCTION] of [ITEMS] arguments [ARGS] with [COMBINE] from [INITIAL] on [ENGINE] then call [THEN]`
+
+Calls a named function for every item, as `start computing` does, and combines the results to one value, without keeping them. COMBINE is a function of two arguments, the result so far and a value, as `reduce` of TurboWarp-Collections takes it. It may be called for parts of the items first and for what these gave afterwards, so it has to give the same however the items are grouped: adding, the largest, or `and`, but not subtracting. All of its types and the one that FUNCTION returns are the same. INITIAL is combined once, with the value of all items, and is the result if there are none. ITEMS can also be a count, up to 4,294,967,295. THEN gets the value as `result`.
+
+| Property | Value |
+|---|---|
+| Type | Command |
+| Opcode | `startReduce` |
+| `FUNCTION` | String, default: `double` |
+| `ITEMS` | String, default: `[1,2,3]` |
+| `ARGS` | String, default: `{}` |
+| `COMBINE` | String, default: `add` |
+| `INITIAL` | String, default: `0` |
+| `ENGINE` | String, default: `auto` |
+| `THEN` | String, default: `show result` |
+
+### `reduce [FUNCTION] of [ITEMS] arguments [ARGS] with [COMBINE] from [INITIAL] on [ENGINE]`
+
+Starts the same work and reports a promise for the value, to use with the `await` blocks of Named Functions.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `promiseReduce` |
+| `FUNCTION` | String, default: `double` |
+| `ITEMS` | String, default: `[1,2,3]` |
+| `ARGS` | String, default: `{}` |
+| `COMBINE` | String, default: `add` |
+| `INITIAL` | String, default: `0` |
+| `ENGINE` | String, default: `auto` |
 
 ### `cell around: right [RIGHT] down [DOWN]`
 

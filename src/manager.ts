@@ -1,6 +1,7 @@
 import {proxy, releaseProxy, wrap, type Remote} from 'comlink';
 import {join} from './collect.js';
 import {ComputeError} from './errors.js';
+import {FOLD} from './fold.js';
 import type {GridSize} from './grid.js';
 import type {AnyKernel} from './kernel.js';
 import {GPU_RANGE, paced} from './pace.js';
@@ -18,6 +19,8 @@ export interface TaskRequest {
   arrays?: readonly ReadArray[];
   /** For a kernel with `grid`, whose items are the cells of this table. One Worker works out all of its steps. */
   grid?: GridSize;
+  /** For a kernel with `fold`: how many items stand behind each one here, how many there are in all, and the time that rounds before took. */
+  fold?: {covers: number; total: number; spentMs?: number};
   engine: EngineChoice;
   /** Counted from when the first range starts. 0 is no limit. Default 30 seconds. */
   timeoutMs?: number;
@@ -30,6 +33,8 @@ export interface TaskStats {
   totalMs: number;
   /** Time spent in the Workers, added up. */
   workMs: number;
+  /** From when the first range started to the end. */
+  runMs: number;
 }
 
 export type TaskOutcome =
@@ -141,13 +146,15 @@ export class TaskManager {
 
   public submit(request: TaskRequest, callbacks: TaskCallbacks): TaskHandle {
     const max = this.options.maxTasks ?? 16;
-    if (this.tasks.size >= max) throw new ComputeError('QUEUE_FULL', `${max} tasks are waiting already.`);
-    const total = 'items' in request.input ? request.input.items.length : request.input.count;
+    // A round that goes on with a task has had its place already.
+    if (this.tasks.size >= max && request.fold?.spentMs === undefined) throw new ComputeError('QUEUE_FULL', `${max} tasks are waiting already.`);
+    const count = 'items' in request.input ? request.input.items.length : request.input.count;
+    const total = request.fold ? Math.ceil(count / FOLD) : count;
     const lane = request.engine === 'webgpu' ? 'gpu' : 'cpu';
     const task: Task = {
       id: this.nextId++, request, lane, kernelId: this.kernelId(request), callbacks, total,
       values: new Float64Array(request.kernel.collect ? 0 : total), found: new Map(), waiting: ranges(total, lane === 'gpu' || request.grid ? 1 : this.size.cpu * RANGES_PER_WORKER),
-      size: lane === 'gpu' && !request.grid ? GPU_RANGE : Infinity,
+      size: lane === 'gpu' && !request.grid ? smallest(request) : Infinity,
       done: 0, submitted: this.now(), workMs: 0, engine: undefined, started: undefined, timer: undefined
     };
     this.tasks.set(task.id, task);
@@ -231,11 +238,13 @@ export class TaskManager {
   private async run(slot: Slot, task: Task, {start, count}: {start: number; count: number}): Promise<void> {
     clearTimeout(slot.idle);
     slot.task = task;
-    const {kernel, engine, input, args, outer = [], arrays, grid} = task.request;
+    const {kernel, engine, input, args, outer = [], arrays, grid, fold} = task.request;
+    const width = fold ? FOLD : 1;
     const limit = limitOf(task);
     if (task.started === undefined) {
-      task.started = this.now();
-      if (limit) task.timer = setTimeout(() => this.settle(task, timeout(limit)), limit + (task.lane === 'gpu' ? GRACE_MS : 0));
+      const spent = task.request.fold?.spentMs ?? 0;
+      task.started = this.now() - spent;
+      if (limit) task.timer = setTimeout(() => this.settle(task, timeout(limit)), Math.max(0, limit - spent) + (task.lane === 'gpu' ? GRACE_MS : 0));
       guard(() => task.callbacks.onStarted?.());
     }
     try {
@@ -250,7 +259,7 @@ export class TaskManager {
         ...(arrays ? {task: task.id, ...(sent ? {} : {arrays})} : {}),
         ...(limit && task.lane === 'gpu' ? {limitMs: Math.max(1, limit - (this.now() - task.started))} : {}),
         ...(grid ? {grid} : {}),
-        range: {start, count, args, outer, ...('items' in input ? {items: input.items.slice(start, start + count)} : {})}
+        range: {start, count, args: fold ? [...args, start * width] : args, outer, ...('items' in input ? {items: input.items.slice(start * width, (start + count) * width)} : {})}
       }, ...(grid ? [proxy((steps: number) => this.report(task, steps, grid.times))] : [])) as Promise<RangeResponse>]);
       slot.proven = true;
       this.free(slot);
@@ -278,6 +287,10 @@ export class TaskManager {
       return;
     }
     if ('fault' in response) {
+      if (task.request.fold) {
+        this.settle(task, foldError(response, task.request.fold));
+        return;
+      }
       const item = `Item ${response.fault} (from 0)${response.step === undefined ? '' : ` in step ${response.step + 1}`}`;
       this.settle(task, response.outside ? new ComputeError('OUTSIDE',
         `${item} reads a place that ${task.request.grid ? 'is too far away or that an array does not have' : 'an array does not have'}.`, {item: response.fault}) : new ComputeError('NUMERIC',
@@ -287,7 +300,7 @@ export class TaskManager {
     if ('found' in response) task.found.set(start, response.found);
     else task.values.set(response.values, start);
     task.done += count;
-    if (task.lane === 'gpu') task.size = nextSize(count, response.ms);
+    if (task.lane === 'gpu') task.size = nextSize(count, response.ms, smallest(task.request));
     guard(() => task.callbacks.onProgress?.(task.done, task.total));
     if (task.done === task.total) this.settle(task);
   }
@@ -302,7 +315,8 @@ export class TaskManager {
       if (slot.arrays.delete(task.id)) slot.api.forget(task.id).catch(() => {});
     }
     const stats: TaskStats = {
-      totalMs: this.now() - task.submitted, workMs: task.workMs, ...(task.engine ? {engine: task.engine} : {})
+      totalMs: this.now() - task.submitted, workMs: task.workMs,
+      runMs: task.started === undefined ? 0 : this.now() - task.started - (task.request.fold?.spentMs ?? 0), ...(task.engine ? {engine: task.engine} : {})
     };
     const outcome: TaskOutcome = !error ? {state: 'done', values: task.request.kernel.collect ? join(task.found) : task.values, stats}
       : {state: error.code === 'CANCELLED' ? 'cancelled' : 'failed', error, stats};
@@ -337,9 +351,20 @@ function take({waiting, size}: Task): {start: number; count: number} {
   return {start, count: Math.min(count, size)};
 }
 
+/** A call of a fold works out many items. */
+const smallest = ({fold}: TaskRequest): number => (fold ? GPU_RANGE / FOLD : GPU_RANGE);
+
+/** Which one of the items it was is not known: a call gives up at the first. */
+function foldError({fault, outside}: {fault: number; outside?: true}, {covers, total}: {covers: number; total: number}): ComputeError {
+  const first = fault * FOLD * covers, last = Math.min(first + FOLD * covers, total) - 1;
+  const where = first === last ? `Item ${first} (from 0)` : `One of the items ${first} to ${last} (from 0)`;
+  return outside ? new ComputeError('OUTSIDE', `${where} reads a place that an array does not have.`)
+    : new ComputeError('NUMERIC', `${where} gives a value that is not a finite number, or compares one, or combining them does.`);
+}
+
 /** From what the last range took. Much shorter ones would only add trips to the GPU. */
-function nextSize(count: number, ms: number): number {
-  return Math.min(GPU_LARGEST, Math.max(GPU_RANGE, paced(count, ms)));
+function nextSize(count: number, ms: number, least: number): number {
+  return Math.min(GPU_LARGEST, Math.max(least, paced(count, ms)));
 }
 
 function ranges(total: number, parts: number): {start: number; count: number}[] {

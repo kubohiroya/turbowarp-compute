@@ -22,6 +22,8 @@ export interface Use {
     collect?: true;
     /** Some block uses it for items that have no cells around them. */
     plain?: true;
+    /** Some block combines two values with it. */
+    combine?: true;
 }
 /** The functions that need their blocks converted, each named once for each sprite. */
 export declare function readUses(targets: readonly {

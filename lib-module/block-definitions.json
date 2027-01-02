@@ -370,6 +370,76 @@
             }
         },
         {
+            "opcode": "startReduce",
+            "blockType": "COMMAND",
+            "text": "reduce [FUNCTION] of [ITEMS] arguments [ARGS] with [COMBINE] from [INITIAL] on [ENGINE] then call [THEN]",
+            "description": "Calls a named function for every item, as `start computing` does, and combines the results to one value, without keeping them. COMBINE is a function of two arguments, the result so far and a value, as `reduce` of TurboWarp-Collections takes it. It may be called for parts of the items first and for what these gave afterwards, so it has to give the same however the items are grouped: adding, the largest, or `and`, but not subtracting. All of its types and the one that FUNCTION returns are the same. INITIAL is combined once, with the value of all items, and is the result if there are none. ITEMS can also be a count, up to 4,294,967,295. THEN gets the value as `result`.",
+            "arguments": {
+                "FUNCTION": {
+                    "type": "STRING",
+                    "defaultValue": "double"
+                },
+                "ITEMS": {
+                    "type": "STRING",
+                    "defaultValue": "[1,2,3]"
+                },
+                "ARGS": {
+                    "type": "STRING",
+                    "defaultValue": "{}"
+                },
+                "COMBINE": {
+                    "type": "STRING",
+                    "defaultValue": "add"
+                },
+                "INITIAL": {
+                    "type": "STRING",
+                    "defaultValue": "0"
+                },
+                "ENGINE": {
+                    "type": "STRING",
+                    "defaultValue": "auto",
+                    "menu": "engines"
+                },
+                "THEN": {
+                    "type": "STRING",
+                    "defaultValue": "show result"
+                }
+            }
+        },
+        {
+            "opcode": "promiseReduce",
+            "blockType": "REPORTER",
+            "text": "reduce [FUNCTION] of [ITEMS] arguments [ARGS] with [COMBINE] from [INITIAL] on [ENGINE]",
+            "description": "Starts the same work and reports a promise for the value, to use with the `await` blocks of Named Functions.",
+            "arguments": {
+                "FUNCTION": {
+                    "type": "STRING",
+                    "defaultValue": "double"
+                },
+                "ITEMS": {
+                    "type": "STRING",
+                    "defaultValue": "[1,2,3]"
+                },
+                "ARGS": {
+                    "type": "STRING",
+                    "defaultValue": "{}"
+                },
+                "COMBINE": {
+                    "type": "STRING",
+                    "defaultValue": "add"
+                },
+                "INITIAL": {
+                    "type": "STRING",
+                    "defaultValue": "0"
+                },
+                "ENGINE": {
+                    "type": "STRING",
+                    "defaultValue": "auto",
+                    "menu": "engines"
+                }
+            }
+        },
+        {
             "opcode": "neighbor",
             "blockType": "REPORTER",
             "text": "cell around: right [RIGHT] down [DOWN]",

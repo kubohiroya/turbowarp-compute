@@ -37,3 +37,5 @@ export declare function readCount(value: number): {
 };
 /** Checks the items and copies them, so that later changes do not reach the task. */
 export declare function readItems(given: GivenItems, rule: ItemRule, max: number): TaskInput;
+/** One value that a block was given, as a number or as text. */
+export declare function readValue(value: unknown, rule: ItemRule, what: string): number;

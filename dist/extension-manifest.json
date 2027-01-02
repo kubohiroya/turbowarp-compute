@@ -286,6 +286,37 @@
       ]
     },
     {
+      "opcode": "promiseReduce",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "ARGS",
+          "type": "STRING"
+        },
+        {
+          "id": "COMBINE",
+          "type": "STRING"
+        },
+        {
+          "id": "ENGINE",
+          "type": "STRING",
+          "menu": "engines"
+        },
+        {
+          "id": "FUNCTION",
+          "type": "STRING"
+        },
+        {
+          "id": "INITIAL",
+          "type": "STRING"
+        },
+        {
+          "id": "ITEMS",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
       "opcode": "promiseSteps",
       "blockType": "REPORTER",
       "arguments": [
@@ -476,6 +507,41 @@
         },
         {
           "id": "FUNCTION",
+          "type": "STRING"
+        },
+        {
+          "id": "ITEMS",
+          "type": "STRING"
+        },
+        {
+          "id": "THEN",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
+      "opcode": "startReduce",
+      "blockType": "COMMAND",
+      "arguments": [
+        {
+          "id": "ARGS",
+          "type": "STRING"
+        },
+        {
+          "id": "COMBINE",
+          "type": "STRING"
+        },
+        {
+          "id": "ENGINE",
+          "type": "STRING",
+          "menu": "engines"
+        },
+        {
+          "id": "FUNCTION",
+          "type": "STRING"
+        },
+        {
+          "id": "INITIAL",
           "type": "STRING"
         },
         {

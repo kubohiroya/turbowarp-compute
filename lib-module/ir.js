@@ -19,7 +19,6 @@ export function typeOf(expression) {
         case 'or':
         case 'not': return 'bool';
         case 'outer':
-        case 'read':
         case 'size':
         case 'neighbor': return 'num';
         case 'checked': return typeOf(expression.value);

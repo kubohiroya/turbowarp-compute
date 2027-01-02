@@ -26,10 +26,13 @@ export interface Use {
   collect?: true;
   /** Some block uses it for items that have no cells around them. */
   plain?: true;
+  /** Some block combines two values with it. */
+  combine?: true;
 }
 
 const COLLECTS = new Set(['startCollect', 'promiseCollect']);
 const STEPS = new Set(['startSteps', 'promiseSteps']);
+const REDUCES = new Set(['startReduce', 'promiseReduce']);
 const STARTS = new Set([...COLLECTS, ...STEPS, 'startItems', 'startCount', 'startInto', 'promiseItems', 'promiseCount', 'promiseInto']);
 
 /** What a person typed or chose in the input, unless there is a reporter in it. */
@@ -48,6 +51,14 @@ export function readUses(targets: readonly {id: string; blocks: {_blocks: SavedB
     for (const block of Object.values(blocks)) {
       if (!block.opcode.startsWith(`${extensionId}_`)) continue;
       const name = block.opcode.slice(extensionId.length + 1);
+      if (REDUCES.has(name)) {
+        // Only blocks can do it, whatever is written by hand.
+        for (const input of ['FUNCTION', 'COMBINE']) {
+          const used = typed(block, input, blocks);
+          if (used) starts.push({callee: used, targetId, plain: true, ...(input === 'COMBINE' ? {combine: true} : {}), language: undefined});
+        }
+        continue;
+      }
       const starting = STARTS.has(name);
       if (!starting && name !== 'compare' && name !== 'implement') continue;
       const callee = typed(block, 'FUNCTION', blocks);

@@ -18,6 +18,12 @@ export interface TaskRequest {
     arrays?: readonly ReadArray[];
     /** For a kernel with `grid`, whose items are the cells of this table. One Worker works out all of its steps. */
     grid?: GridSize;
+    /** For a kernel with `fold`: how many items stand behind each one here, how many there are in all, and the time that rounds before took. */
+    fold?: {
+        covers: number;
+        total: number;
+        spentMs?: number;
+    };
     engine: EngineChoice;
     /** Counted from when the first range starts. 0 is no limit. Default 30 seconds. */
     timeoutMs?: number;
@@ -29,6 +35,8 @@ export interface TaskStats {
     totalMs: number;
     /** Time spent in the Workers, added up. */
     workMs: number;
+    /** From when the first range started to the end. */
+    runMs: number;
 }
 export type TaskOutcome = 
 /** For a kernel that collects, the numbers of the items it found in rising order. */

@@ -69,9 +69,10 @@ export type Expression = {
     op: 'outer';
     index: number;
 }
-/** One number of an array: by its place, by row and column, or also by channel for a picture. All count from 0. */
+/** One number of an array: by its place, by row and column, or also by channel for a picture. All count from 0. With a type, the array holds that type. */
  | {
     op: 'read';
+    type?: 'f32' | 'i32' | 'u32';
     array: number;
     at: readonly [Expression] | readonly [Expression, Expression];
     channel?: number;
