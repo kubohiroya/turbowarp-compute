@@ -76,6 +76,15 @@ describe('the notes', () => {
     expect(notes('cat', 'ja')).toEqual([{blockId: 'hat', message: '関数 words を計算用に変換できません：words の引数 x は、数か真偽値でなければなりません'}]);
   });
 
+  it('tell that collecting numbers needs a condition', () => {
+    define(source({x: 'number'}, 'amount'), 'cat', give(arg('x')));
+    define(source({x: 'number'}, 'wanted'), 'dog', give(op('gt', arg('x'), 1)), start('wanted', 'auto', 'promiseCollect'));
+    targets.push({id: 'stage', blocks: {_blocks: script(start('amount', 'auto', 'startCollect'), start('amount'))}});
+    expect([notes('cat', 'ja'), notes('dog')]).toEqual([
+      [{blockId: 'hat', message: '関数 amount を計算用に変換できません：番号を集めるには、amount は数ではなく、真か偽を返さなければなりません'}], []
+    ]);
+  });
+
   it('are gone when the function can be converted, and not repeated for clones', () => {
     define(source({x: 'number'}, 'fine'), 'cat', give(op('add', arg('x'), 1)));
     define(source({x: 'number'}, 'dice'), 'dog', give({opcode: 'operator_random'}));

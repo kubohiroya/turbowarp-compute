@@ -1,6 +1,7 @@
 /** Where an editor finds, on the VM's runtime, the blocks that keep a function from being converted. */
 export const CONVERSION_NOTES_PORT = Symbol.for('@kubohiroya/turbowarp-compute/conversion-notes/v1');
-const STARTS = new Set(['startItems', 'startCount', 'startInto', 'promiseItems', 'promiseCount', 'promiseInto']);
+const COLLECTS = new Set(['startCollect', 'promiseCollect']);
+const STARTS = new Set([...COLLECTS, 'startItems', 'startCount', 'startInto', 'promiseItems', 'promiseCount', 'promiseInto']);
 /** What a person typed or chose in the input, unless there is a reporter in it. */
 function typed(block, name, blocks) {
     const inside = blocks[block.inputs?.[name]?.block ?? ''];
@@ -35,13 +36,13 @@ export function readUses(targets, extensionId) {
             }
             // `compare` always works the blocks out as well.
             const engine = starting ? typed(block, 'ENGINE', blocks) : 'js';
-            starts.push({ callee, targetId, language: engine === 'js' ? undefined : engine === 'webgpu' ? 'wgsl' : 'wat' });
+            starts.push({ callee, targetId, ...(COLLECTS.has(name) ? { collect: true } : {}), language: engine === 'js' ? undefined : engine === 'webgpu' ? 'wgsl' : 'wat' });
         }
     }
     const uses = new Map();
     for (const { language, ...use } of starts) {
         if (language === undefined || !written.has(key(use, language)))
-            uses.set(key(use), use);
+            uses.set(key(use), { ...uses.get(key(use)), ...use });
     }
     return [...uses.values()];
 }

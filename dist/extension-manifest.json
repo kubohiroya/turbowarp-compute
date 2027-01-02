@@ -172,6 +172,33 @@
       "arguments": []
     },
     {
+      "opcode": "promiseCollect",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "ARGS",
+          "type": "STRING"
+        },
+        {
+          "id": "BUFFER",
+          "type": "STRING"
+        },
+        {
+          "id": "ENGINE",
+          "type": "STRING",
+          "menu": "engines"
+        },
+        {
+          "id": "FUNCTION",
+          "type": "STRING"
+        },
+        {
+          "id": "ITEMS",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
       "opcode": "promiseCount",
       "blockType": "REPORTER",
       "arguments": [
@@ -288,6 +315,37 @@
         {
           "id": "SECONDS",
           "type": "NUMBER"
+        }
+      ]
+    },
+    {
+      "opcode": "startCollect",
+      "blockType": "COMMAND",
+      "arguments": [
+        {
+          "id": "ARGS",
+          "type": "STRING"
+        },
+        {
+          "id": "BUFFER",
+          "type": "STRING"
+        },
+        {
+          "id": "ENGINE",
+          "type": "STRING",
+          "menu": "engines"
+        },
+        {
+          "id": "FUNCTION",
+          "type": "STRING"
+        },
+        {
+          "id": "ITEMS",
+          "type": "STRING"
+        },
+        {
+          "id": "THEN",
+          "type": "STRING"
         }
       ]
     },

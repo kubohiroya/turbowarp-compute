@@ -220,6 +220,68 @@
             }
         },
         {
+            "opcode": "startCollect",
+            "blockType": "COMMAND",
+            "text": "collect numbers of [ITEMS] where [FUNCTION] is true arguments [ARGS] on [ENGINE] into buffer [BUFFER] then call [THEN]",
+            "description": "Looks at every item and puts the numbers of those for which the function returns true into a buffer. They count from 0 and come in rising order, as integers of the type u32. The length of the buffer says how many there are; it is 0 if there is none. The items are the same as for the other buffer blocks. In a table or picture, a number counts through all rows.",
+            "arguments": {
+                "FUNCTION": {
+                    "type": "STRING",
+                    "defaultValue": "wanted"
+                },
+                "ITEMS": {
+                    "type": "STRING",
+                    "defaultValue": "1000"
+                },
+                "ARGS": {
+                    "type": "STRING",
+                    "defaultValue": "{}"
+                },
+                "ENGINE": {
+                    "type": "STRING",
+                    "defaultValue": "auto",
+                    "menu": "engines"
+                },
+                "BUFFER": {
+                    "type": "STRING",
+                    "defaultValue": "found"
+                },
+                "THEN": {
+                    "type": "STRING",
+                    "defaultValue": "show result"
+                }
+            }
+        },
+        {
+            "opcode": "promiseCollect",
+            "blockType": "REPORTER",
+            "text": "collect numbers of [ITEMS] where [FUNCTION] is true arguments [ARGS] on [ENGINE] into buffer [BUFFER]",
+            "description": "Starts the same work and reports a promise for the name of the buffer, to use with the `await` blocks of Named Functions.",
+            "arguments": {
+                "FUNCTION": {
+                    "type": "STRING",
+                    "defaultValue": "wanted"
+                },
+                "ITEMS": {
+                    "type": "STRING",
+                    "defaultValue": "1000"
+                },
+                "ARGS": {
+                    "type": "STRING",
+                    "defaultValue": "{}"
+                },
+                "ENGINE": {
+                    "type": "STRING",
+                    "defaultValue": "auto",
+                    "menu": "engines"
+                },
+                "BUFFER": {
+                    "type": "STRING",
+                    "defaultValue": "found"
+                }
+            }
+        },
+        {
             "opcode": "setBuffer",
             "blockType": "COMMAND",
             "text": "set buffer [BUFFER] to [NUMBERS] as [TYPE]",

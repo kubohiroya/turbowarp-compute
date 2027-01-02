@@ -8,7 +8,7 @@ import {CONVERSION_NOTES_PORT, noteText, readUses, type ConversionNote, type Con
 import {ComputeError} from './errors.js';
 import {callFunction, CALL_BLOCKS_PORT, FUNCTION_CALLS_PORT, type FunctionCallsPort, type FunctionSource} from './function-port.js';
 import {bindArguments, MAX_ITEMS, readCount, readGiven, readItems, type GivenItems} from './input.js';
-import type {Handwritten, Program} from './ir.js';
+import type {Handwritten, Program, ValueType} from './ir.js';
 import {isJapanese, japaneseLabels, japaneseMenuTexts} from './japanese-labels.js';
 import {BIT_OPERATIONS, lowerFunction, NUMBER_TYPES, type ArraySource, type Lowered, type OuterVariable} from './lower.js';
 import {DEFAULT_TIMEOUT_MS, TaskManager, type TaskHandle, type TaskOutcome, type TaskRequest} from './manager.js';
@@ -41,6 +41,9 @@ interface StartArgs {FUNCTION: unknown; ARGS: unknown; ENGINE: unknown}
 interface Items {ITEMS: unknown}
 interface Count {COUNT: unknown}
 interface Into {BUFFER: unknown}
+
+/** The buffer for the results, or for the numbers of the items for which the function is true. */
+interface Target {buffer: string; collect?: true}
 
 /** A handwritten source, or why it cannot be used. */
 type Implementation = {source: string} | {error: ComputeError};
@@ -129,7 +132,11 @@ export class ComputeExtension implements TurboWarpExtension {
   }
 
   public startInto(args: StartArgs & Items & Into & {THEN: unknown}, util: BlockUtility): void {
-    this.startThenCall(args, () => readGiven(args.ITEMS, this.buffers), util, this.scratch.Cast.toString(args.BUFFER));
+    this.startThenCall(args, () => readGiven(args.ITEMS, this.buffers), util, this.target(args));
+  }
+
+  public startCollect(args: StartArgs & Items & Into & {THEN: unknown}, util: BlockUtility): void {
+    this.startThenCall(args, () => readGiven(args.ITEMS, this.buffers), util, {...this.target(args), collect: true});
   }
 
   public promiseItems(args: StartArgs & Items, util: BlockUtility): string {
@@ -141,7 +148,15 @@ export class ComputeExtension implements TurboWarpExtension {
   }
 
   public promiseInto(args: StartArgs & Items & Into, util: BlockUtility): string {
-    return this.startPromise(args, () => readGiven(args.ITEMS, this.buffers), util, this.scratch.Cast.toString(args.BUFFER));
+    return this.startPromise(args, () => readGiven(args.ITEMS, this.buffers), util, this.target(args));
+  }
+
+  public promiseCollect(args: StartArgs & Items & Into, util: BlockUtility): string {
+    return this.startPromise(args, () => readGiven(args.ITEMS, this.buffers), util, {...this.target(args), collect: true});
+  }
+
+  private target({BUFFER}: Into): Target {
+    return {buffer: this.scratch.Cast.toString(BUFFER)};
   }
 
   private itemsOf({ITEMS}: Items): GivenItems {
@@ -216,7 +231,7 @@ export class ComputeExtension implements TurboWarpExtension {
       const engine = readEngine(this.scratch.Cast.toString(args.ENGINE));
       const given = readGiven(args.ITEMS, this.buffers);
       const requests = (['js', engine] as const).map((choice) => this.request({...args, ENGINE: choice}, given, util.target.id, MAX_BUFFER));
-      const [blocks, found] = await Promise.all(requests.map(({request}) => new Promise<Float64Array>((resolve, reject) => {
+      const [blocks, found] = await Promise.all(requests.map(({request}) => new Promise<ArrayLike<number>>((resolve, reject) => {
         handles.push(this.manager.submit(request, {onSettled: (outcome) => {
           if (outcome.state === 'done') resolve(outcome.values);
           else reject(new ComputeError(outcome.error.code, `${request.engine === 'js' ? 'Blocks' : 'Engine'}: ${outcome.error.message}`));
@@ -311,7 +326,7 @@ export class ComputeExtension implements TurboWarpExtension {
   }
 
   private startThenCall(
-    args: StartArgs & {THEN: unknown}, input: () => GivenItems, util: BlockUtility, into?: string
+    args: StartArgs & {THEN: unknown}, input: () => GivenItems, util: BlockUtility, into?: Target
   ): void {
     const callee = this.scratch.Cast.toString(args.THEN);
     const targetId = util.target.id;
@@ -321,7 +336,7 @@ export class ComputeExtension implements TurboWarpExtension {
   }
 
   private startPromise(
-    args: StartArgs, input: () => GivenItems, util: BlockUtility, into?: string
+    args: StartArgs, input: () => GivenItems, util: BlockUtility, into?: Target
   ): string {
     const port = this.port();
     if (!port) {
@@ -338,7 +353,7 @@ export class ComputeExtension implements TurboWarpExtension {
 
   /** Every start makes a task, also one that cannot run, so that its end is always reported the same way. */
   private start(
-    args: StartArgs, input: () => GivenItems, into: string | undefined, targetId: string,
+    args: StartArgs, input: () => GivenItems, into: Target | undefined, targetId: string,
     settled: (outcome: Settled, task: TaskRecord) => void
   ): void {
     const task: TaskRecord = {id: ++this.taskCount, targetId, state: 'queued', progress: 0, engine: '', ms: 0, error: ''};
@@ -354,7 +369,7 @@ export class ComputeExtension implements TurboWarpExtension {
     this.error = '';
     try {
       const given = input();
-      const {request, program, source} = this.request(args, given, targetId, into === undefined ? MAX_ITEMS : MAX_BUFFER);
+      const {request, program, source} = this.request(args, given, targetId, into ? MAX_BUFFER : MAX_ITEMS, into?.collect);
       task.handle = this.manager.submit(request, {
         onStarted: () => { task.state = 'running'; },
         onProgress: (done, total) => { task.progress = Math.floor((done / total) * 100); },
@@ -371,11 +386,12 @@ export class ComputeExtension implements TurboWarpExtension {
     }
   }
 
-  private request(args: StartArgs, given: GivenItems, targetId: string, max: number): {
+  private request(args: StartArgs, given: GivenItems, targetId: string, max: number, collect?: true): {
     request: TaskRequest; program: Program | Handwritten; source: FunctionSource;
   } {
     const engine = readEngine(this.scratch.Cast.toString(args.ENGINE));
     const {source, program, outer: variables, arrays: sources} = this.programFor(args.FUNCTION, engine, targetId);
+    if (collect) checkCondition(source, program);
     const {bindings, args: values, itemRule} = bindArguments(source, program.params, args.ARGS, 'count' in given);
     const outer = variables.map((variable) => this.read(variable));
     const input = readItems(given, itemRule, max);
@@ -385,7 +401,7 @@ export class ComputeExtension implements TurboWarpExtension {
     const reading = arrays.length > 0;
     return {
       request: {
-        kernel: {program, bindings, ...(reading ? {arrays: arrays.map(({kind}) => kind)} : {})}, input, args: values, outer,
+        kernel: {program, bindings, ...(collect ? {collect} : {}), ...(reading ? {arrays: arrays.map(({kind}) => kind)} : {})}, input, args: values, outer,
         ...(reading ? {arrays} : {}), engine, timeoutMs: this.timeoutMs
       }, program, source
     };
@@ -405,27 +421,32 @@ export class ComputeExtension implements TurboWarpExtension {
 
   /** The outcome of a task that is done, in the buffer if there is one. */
   private keep(
-    values: Float64Array, program: Program | Handwritten, source: FunctionSource, into: string | undefined, shape: Shape | undefined
+    values: Float64Array | Uint32Array, program: Program | Handwritten, source: FunctionSource, into: Target | undefined, shape: Shape | undefined
   ): Settled {
+    if (into?.collect) return this.store(into.buffer, 'u32', values, undefined);
     const item = ['num', 'f32'].includes(program.result) && source.returns?.type === 'integer' ? firstFraction(values) : -1;
     if (item >= 0) {
       return {state: 'failed', error: describe(new ComputeError('NUMERIC', `Item ${item} (from 0) gives ${values[item]}, not a whole number.`, {item}))};
     }
-    if (into === undefined) return {state: 'done', result: program.result === 'bool' ? Array.from(values, (value) => value === 1) : [...values]};
+    if (!into) return {state: 'done', result: program.result === 'bool' ? Array.from(values, (value) => value === 1) : [...values]};
+    return this.store(into.buffer, program.result, values, shape);
+  }
+
+  private store(name: string, type: ValueType, values: ArrayLike<number>, shape: Shape | undefined): Settled {
     try {
-      this.buffers.set(into, program.result, values, shape);
-      return {state: 'done', result: into};
+      this.buffers.set(name, type, values, shape);
+      return {state: 'done', result: name};
     } catch (error) {
       return {state: 'failed', error: describe(error)};
     }
   }
 
-  private callBack(callee: string, targetId: string, outcome: Settled, task: TaskRecord, into: string | undefined): void {
+  private callBack(callee: string, targetId: string, outcome: Settled, task: TaskRecord, into: Target | undefined): void {
     const port = this.port();
     // A clone may have been deleted before a task that could not start was reported.
     if (!port || !this.runtime?.getTargetById(targetId)) return;
     const all: Record<string, unknown> = {
-      result: outcome.state === 'done' ? outcome.result : into === undefined ? [] : '', error: outcome.state === 'done' ? '' : outcome.error, task: task.id
+      result: outcome.state === 'done' ? outcome.result : into ? '' : [], error: outcome.state === 'done' ? '' : outcome.error, task: task.id
     };
     const declared = port.resolve(callee, targetId)?.parameters.properties ?? {};
     const args = Object.fromEntries(Object.entries(all).filter(([name]) => Object.hasOwn(declared, name)));
@@ -438,11 +459,13 @@ export class ComputeExtension implements TurboWarpExtension {
     const notes = new Map<string, ConversionNote>();
     if (!this.runtime || !this.port()) return [];
     const originals = this.runtime.targets.filter(({isOriginal}) => isOriginal !== false);
-    for (const {callee, targetId: from} of readUses(originals, extensionConfig.id)) {
+    for (const {callee, targetId: from, collect} of readUses(originals, extensionConfig.id)) {
       let source: FunctionSource | undefined;
       try {
         source = this.port()?.resolve(callee, from);
-        if (source) this.convert(callee, from);
+        if (!source) continue;
+        const {program} = this.convert(callee, from);
+        if (collect) checkCondition(source, program);
       } catch (error) {
         // A definition that Named Functions itself refuses is for that extension to report.
         if (!source || !(error instanceof ComputeError)) continue;
@@ -512,13 +535,13 @@ export class ComputeExtension implements TurboWarpExtension {
 
 type Settled = {state: 'done'; result: unknown[] | string} | {state: 'failed' | 'cancelled'; error: string};
 
-/** There is one result for each item. So a picture or a table stays one. */
 /** A loop, as `findIndex` takes several times as long for millions of numbers. */
-function firstFraction(values: Float64Array): number {
+function firstFraction(values: ArrayLike<number>): number {
   for (let index = 0; index < values.length; index++) if (!Number.isInteger(values[index])) return index;
   return -1;
 }
 
+/** There is one result for each item. So a picture or a table stays one. */
 const shapeOf = (given: GivenItems) => ('buffer' in given ? given.buffer.shape : undefined);
 
 /** Clones share the blocks of their sprite, and so what was written for them. */
@@ -527,6 +550,14 @@ const implementationKey = ({blockId}: FunctionSource, language: Handwritten['lan
 function readEngine(value: string): EngineChoice {
   if (value === 'auto' || value === 'wasm' || value === 'js' || value === 'webgpu') return value;
   throw new ComputeError('INVALID_INPUT', `There is no engine ${value}.`);
+}
+
+function checkCondition({name, targetId, blockId}: FunctionSource, {result}: Program | Handwritten): void {
+  if (result === 'bool') return;
+  const reason = `To collect numbers, ${name} has to return true or false, not a number`;
+  throw new ComputeError('NOT_CONVERTIBLE', `${reason}.`, {
+    targetId, blockId, reason, japanese: `番号を集めるには、${name} は数ではなく、真か偽を返さなければなりません`
+  });
 }
 
 const noPort = () => new ComputeError('UNAVAILABLE', 'Add TurboWarp-Named-Functions 0.22.0 or newer to the project.');

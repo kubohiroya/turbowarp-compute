@@ -93,6 +93,24 @@ start computing [smooth] for (buffer [map]) arguments [{}] on [auto] into buffer
 - A task takes a copy of its items, and the buffer changes only when the task is done.
 - A buffer holds up to 16,777,216 numbers. All buffers and arrays of TurboWarp-Arrays together take up to 256 MiB: a number without a type takes 8 bytes, one of `f32`, `i32` or `u32` 4. So give large results a type. Buffers are shared by all sprites and are not saved with the project.
 
+### Collect the numbers of matching items
+
+A function that returns true or false can pick items. Their numbers go into a buffer:
+
+```text
+collect numbers of [5] where [odd] is true arguments [{}] on [auto] into buffer [found] then call [show]
+
+define odd (number)
+  return (((number) mod 2) = 1)
+```
+
+Here `found` holds 1 and 3.
+
+- The numbers count from 0 and always come in rising order, whatever works them out. In a table, a number is `row * columns + column`.
+- `length of buffer [found]` is how many there are. It is 0 if there is none, which is no error.
+- A number says where an item is, not what it is. The numbers can be the items of the next task, whose function reads the array at that place.
+- A function that returns a number is refused. Compare it with something, as in `(number) = 1`.
+
 ### Pictures and arrays of other extensions
 
 Start blocks also take arrays of [TurboWarp-Arrays](https://github.com/kubohiroya/turbowarp-arrays), such as the picture of a costume or a result of [TurboWarp-Parallel](https://github.com/kubohiroya/turbowarp-parallel). `copy of buffer [name] as array` gives the results back to them.
@@ -162,7 +180,7 @@ fn kernel(x: f32, by: f32) -> f32 { return x * by; }
 
 ## Load the extension
 
-Load it unsandboxed from `https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-compute@0.7.0/dist/compute.js`. WebGPU, variables and calls need 0.2.0 or newer, number types 0.3.0, buffers and handwritten functions 0.4.0, marks in the editor 0.5.0, arrays of other extensions 0.6.0, reading arrays inside a function 0.7.0.
+Load it unsandboxed from `https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-compute@0.8.0/dist/compute.js`. WebGPU, variables and calls need 0.2.0 or newer, number types 0.3.0, buffers and handwritten functions 0.4.0, marks in the editor 0.5.0, arrays of other extensions 0.6.0, reading arrays inside a function 0.7.0, collecting numbers 0.8.0.
 
 ## Block reference
 
@@ -290,6 +308,35 @@ Starts the same work and reports a promise for the name of the buffer, to use wi
 | `ARGS` | String, default: `{}` |
 | `ENGINE` | String, default: `auto` |
 | `BUFFER` | String, default: `results` |
+
+### `collect numbers of [ITEMS] where [FUNCTION] is true arguments [ARGS] on [ENGINE] into buffer [BUFFER] then call [THEN]`
+
+Looks at every item and puts the numbers of those for which the function returns true into a buffer. They count from 0 and come in rising order, as integers of the type u32. The length of the buffer says how many there are; it is 0 if there is none. The items are the same as for the other buffer blocks. In a table or picture, a number counts through all rows.
+
+| Property | Value |
+|---|---|
+| Type | Command |
+| Opcode | `startCollect` |
+| `FUNCTION` | String, default: `wanted` |
+| `ITEMS` | String, default: `1000` |
+| `ARGS` | String, default: `{}` |
+| `ENGINE` | String, default: `auto` |
+| `BUFFER` | String, default: `found` |
+| `THEN` | String, default: `show result` |
+
+### `collect numbers of [ITEMS] where [FUNCTION] is true arguments [ARGS] on [ENGINE] into buffer [BUFFER]`
+
+Starts the same work and reports a promise for the name of the buffer, to use with the `await` blocks of Named Functions.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `promiseCollect` |
+| `FUNCTION` | String, default: `wanted` |
+| `ITEMS` | String, default: `1000` |
+| `ARGS` | String, default: `{}` |
+| `ENGINE` | String, default: `auto` |
+| `BUFFER` | String, default: `found` |
 
 ### `set buffer [BUFFER] to [NUMBERS] as [TYPE]`
 

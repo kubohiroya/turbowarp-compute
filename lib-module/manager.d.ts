@@ -27,9 +27,11 @@ export interface TaskStats {
     /** Time spent in the Workers, added up. */
     workMs: number;
 }
-export type TaskOutcome = {
+export type TaskOutcome = 
+/** For a kernel that collects, the numbers of the items it found in rising order. */
+{
     state: 'done';
-    values: Float64Array<ArrayBuffer>;
+    values: Float64Array<ArrayBuffer> | Uint32Array<ArrayBuffer>;
     stats: TaskStats;
 } | {
     state: 'failed' | 'cancelled';

@@ -110,6 +110,24 @@ describe('the task manager', () => {
     await vi.waitFor(() => expect(FakeWorker.all[0]!.forgotten).toEqual([1]));
   });
 
+  it('collects numbers from ranges that finish in any order', async () => {
+    const wanted: Kernel = {
+      program: {...kernel(1).program, result: 'bool', body: [{op: 'return', value: {op: 'gt', left: {op: 'param', index: 0, type: 'num'}, right: {op: 'const', value: 5}}}]},
+      bindings: ['item'], collect: true
+    };
+    const progress: number[] = [];
+    const to = manager({automatic: false});
+    const settled = new Promise<TaskOutcome>((onSettled) => {
+      to.submit({kernel: wanted, input: {items: Float64Array.of(9, 1, 6, 7)}, args: [], engine: 'auto'}, {onSettled, onProgress: (done) => progress.push(done)});
+    });
+    await asked(0); await asked(1);
+    for (let index = 0; index < 3; index++) { await asked(1, index + 1); FakeWorker.all[1]!.asked[index]!.answer(); }
+    await vi.waitFor(() => expect(progress).toEqual([1, 2, 3]));
+    FakeWorker.all[0]!.asked[0]!.answer();
+    expect(await settled).toMatchObject({state: 'done', values: Uint32Array.of(0, 2, 3)});
+    expect(await submit(manager(), {kernel: wanted, input: {count: 0}, args: [], engine: 'auto'}).settled).toMatchObject({values: new Uint32Array(0)});
+  });
+
   it('gives a GPU more items at a time while it is quick, and fewer again when it is not', async () => {
     const counts = () => FakeWorker.all[0]!.asked.map(({request: {range}}) => [range.start, range.count]);
     const {settled} = submit(manager({automatic: false}), {kernel: kernel(1), input: {count: 1_000_000}, args: [], engine: 'webgpu'});

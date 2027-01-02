@@ -1,4 +1,5 @@
 import { expose, transfer } from 'comlink';
+import { fromFlags } from './collect.js';
 import { createGpuEngine, EngineError, releaseArrays } from './engine-gpu.js';
 import { createJsEngine } from './engine-js.js';
 import { createWasmEngine } from './engine-wasm.js';
@@ -19,7 +20,7 @@ export function createComputeWorker() {
             if (!kernel) {
                 if (!prepare)
                     throw new Error('The kernel was not sent.');
-                kernel = start(prepare.kernel, prepare.engine);
+                kernel = { ...start(prepare.kernel, prepare.engine), collect: prepare.kernel.collect };
                 ready.set(id, kernel);
             }
             if (task !== undefined && arrays)
@@ -29,6 +30,8 @@ export function createComputeWorker() {
             let result;
             try {
                 result = await kernel.run(read ? { ...range, arrays: read } : range, limitMs);
+                if (kernel.collect && 'values' in result)
+                    result = { found: fromFlags(result.values, range.start) };
             }
             catch (error) {
                 if (!(error instanceof EngineError))
@@ -36,7 +39,9 @@ export function createComputeWorker() {
                 result = { failed: error.code, message: error.message };
             }
             const response = { ...result, engine: kernel.engine, ms: performance.now() - before };
-            return 'values' in response ? transfer(response, [response.values.buffer]) : response;
+            if ('values' in response)
+                return transfer(response, [response.values.buffer]);
+            return 'found' in response ? transfer(response, [response.found.buffer]) : response;
         }
     };
 }

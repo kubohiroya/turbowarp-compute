@@ -18,6 +18,8 @@ export interface ConversionNotesPort {
 export interface Use {
     callee: string;
     targetId: string;
+    /** Some block needs it to be a condition. */
+    collect?: true;
 }
 /** The functions that need their blocks converted, each named once for each sprite. */
 export declare function readUses(targets: readonly {

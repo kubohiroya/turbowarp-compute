@@ -80,7 +80,10 @@ export class ComputeExtension {
         this.startThenCall(args, () => this.countOf(args), util);
     }
     startInto(args, util) {
-        this.startThenCall(args, () => readGiven(args.ITEMS, this.buffers), util, this.scratch.Cast.toString(args.BUFFER));
+        this.startThenCall(args, () => readGiven(args.ITEMS, this.buffers), util, this.target(args));
+    }
+    startCollect(args, util) {
+        this.startThenCall(args, () => readGiven(args.ITEMS, this.buffers), util, { ...this.target(args), collect: true });
     }
     promiseItems(args, util) {
         return this.startPromise(args, () => this.itemsOf(args), util);
@@ -89,7 +92,13 @@ export class ComputeExtension {
         return this.startPromise(args, () => this.countOf(args), util);
     }
     promiseInto(args, util) {
-        return this.startPromise(args, () => readGiven(args.ITEMS, this.buffers), util, this.scratch.Cast.toString(args.BUFFER));
+        return this.startPromise(args, () => readGiven(args.ITEMS, this.buffers), util, this.target(args));
+    }
+    promiseCollect(args, util) {
+        return this.startPromise(args, () => readGiven(args.ITEMS, this.buffers), util, { ...this.target(args), collect: true });
+    }
+    target({ BUFFER }) {
+        return { buffer: this.scratch.Cast.toString(BUFFER) };
     }
     itemsOf({ ITEMS }) {
         const given = readGiven(ITEMS, this.buffers);
@@ -291,7 +300,7 @@ export class ComputeExtension {
         this.error = '';
         try {
             const given = input();
-            const { request, program, source } = this.request(args, given, targetId, into === undefined ? MAX_ITEMS : MAX_BUFFER);
+            const { request, program, source } = this.request(args, given, targetId, into ? MAX_BUFFER : MAX_ITEMS, into?.collect);
             task.handle = this.manager.submit(request, {
                 onStarted: () => { task.state = 'running'; },
                 onProgress: (done, total) => { task.progress = Math.floor((done / total) * 100); },
@@ -308,9 +317,11 @@ export class ComputeExtension {
             queueMicrotask(() => finish({ state: 'failed', error: describe(error) }));
         }
     }
-    request(args, given, targetId, max) {
+    request(args, given, targetId, max, collect) {
         const engine = readEngine(this.scratch.Cast.toString(args.ENGINE));
         const { source, program, outer: variables, arrays: sources } = this.programFor(args.FUNCTION, engine, targetId);
+        if (collect)
+            checkCondition(source, program);
         const { bindings, args: values, itemRule } = bindArguments(source, program.params, args.ARGS, 'count' in given);
         const outer = variables.map((variable) => this.read(variable));
         const input = readItems(given, itemRule, max);
@@ -322,7 +333,7 @@ export class ComputeExtension {
         const reading = arrays.length > 0;
         return {
             request: {
-                kernel: { program, bindings, ...(reading ? { arrays: arrays.map(({ kind }) => kind) } : {}) }, input, args: values, outer,
+                kernel: { program, bindings, ...(collect ? { collect } : {}), ...(reading ? { arrays: arrays.map(({ kind }) => kind) } : {}) }, input, args: values, outer,
                 ...(reading ? { arrays } : {}), engine, timeoutMs: this.timeoutMs
             }, program, source
         };
@@ -340,15 +351,20 @@ export class ComputeExtension {
     }
     /** The outcome of a task that is done, in the buffer if there is one. */
     keep(values, program, source, into, shape) {
+        if (into?.collect)
+            return this.store(into.buffer, 'u32', values, undefined);
         const item = ['num', 'f32'].includes(program.result) && source.returns?.type === 'integer' ? firstFraction(values) : -1;
         if (item >= 0) {
             return { state: 'failed', error: describe(new ComputeError('NUMERIC', `Item ${item} (from 0) gives ${values[item]}, not a whole number.`, { item })) };
         }
-        if (into === undefined)
+        if (!into)
             return { state: 'done', result: program.result === 'bool' ? Array.from(values, (value) => value === 1) : [...values] };
+        return this.store(into.buffer, program.result, values, shape);
+    }
+    store(name, type, values, shape) {
         try {
-            this.buffers.set(into, program.result, values, shape);
-            return { state: 'done', result: into };
+            this.buffers.set(name, type, values, shape);
+            return { state: 'done', result: name };
         }
         catch (error) {
             return { state: 'failed', error: describe(error) };
@@ -360,7 +376,7 @@ export class ComputeExtension {
         if (!port || !this.runtime?.getTargetById(targetId))
             return;
         const all = {
-            result: outcome.state === 'done' ? outcome.result : into === undefined ? [] : '', error: outcome.state === 'done' ? '' : outcome.error, task: task.id
+            result: outcome.state === 'done' ? outcome.result : into ? '' : [], error: outcome.state === 'done' ? '' : outcome.error, task: task.id
         };
         const declared = port.resolve(callee, targetId)?.parameters.properties ?? {};
         const args = Object.fromEntries(Object.entries(all).filter(([name]) => Object.hasOwn(declared, name)));
@@ -374,12 +390,15 @@ export class ComputeExtension {
         if (!this.runtime || !this.port())
             return [];
         const originals = this.runtime.targets.filter(({ isOriginal }) => isOriginal !== false);
-        for (const { callee, targetId: from } of readUses(originals, extensionConfig.id)) {
+        for (const { callee, targetId: from, collect } of readUses(originals, extensionConfig.id)) {
             let source;
             try {
                 source = this.port()?.resolve(callee, from);
-                if (source)
-                    this.convert(callee, from);
+                if (!source)
+                    continue;
+                const { program } = this.convert(callee, from);
+                if (collect)
+                    checkCondition(source, program);
             }
             catch (error) {
                 // A definition that Named Functions itself refuses is for that extension to report.
@@ -447,7 +466,6 @@ export class ComputeExtension {
         }
     }
 }
-/** There is one result for each item. So a picture or a table stays one. */
 /** A loop, as `findIndex` takes several times as long for millions of numbers. */
 function firstFraction(values) {
     for (let index = 0; index < values.length; index++)
@@ -455,6 +473,7 @@ function firstFraction(values) {
             return index;
     return -1;
 }
+/** There is one result for each item. So a picture or a table stays one. */
 const shapeOf = (given) => ('buffer' in given ? given.buffer.shape : undefined);
 /** Clones share the blocks of their sprite, and so what was written for them. */
 const implementationKey = ({ blockId }, language) => `${language} ${blockId}`;
@@ -462,6 +481,14 @@ function readEngine(value) {
     if (value === 'auto' || value === 'wasm' || value === 'js' || value === 'webgpu')
         return value;
     throw new ComputeError('INVALID_INPUT', `There is no engine ${value}.`);
+}
+function checkCondition({ name, targetId, blockId }, { result }) {
+    if (result === 'bool')
+        return;
+    const reason = `To collect numbers, ${name} has to return true or false, not a number`;
+    throw new ComputeError('NOT_CONVERTIBLE', `${reason}.`, {
+        targetId, blockId, reason, japanese: `番号を集めるには、${name} は数ではなく、真か偽を返さなければなりません`
+    });
 }
 const noPort = () => new ComputeError('UNAVAILABLE', 'Add TurboWarp-Named-Functions 0.22.0 or newer to the project.');
 function describe(error) {
