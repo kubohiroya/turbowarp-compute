@@ -14,6 +14,10 @@ interface Count {
 interface Into {
     BUFFER: unknown;
 }
+interface Combining {
+    COMBINE: unknown;
+    INITIAL: unknown;
+}
 interface Steps {
     TIMES: unknown;
     AROUND: unknown;
@@ -52,6 +56,10 @@ export declare class ComputeExtension implements TurboWarpExtension {
         THEN: unknown;
     }, util: BlockUtility): void;
     promiseSteps(args: StartArgs & Items & Into & Steps, util: BlockUtility): string;
+    startReduce(args: StartArgs & Items & Combining & {
+        THEN: unknown;
+    }, util: BlockUtility): void;
+    promiseReduce(args: StartArgs & Items & Combining, util: BlockUtility): string;
     /** Only a converted function has cells around its own. */
     neighbor(): string;
     private gridOf;
@@ -116,6 +124,9 @@ export declare class ComputeExtension implements TurboWarpExtension {
     private startPromise;
     /** Every start makes a task, also one that cannot run, so that its end is always reported the same way. */
     private start;
+    /** A result for each item. */
+    private each;
+    private reduction;
     private request;
     /** What was written by hand for the engine comes before the blocks. */
     private programFor;

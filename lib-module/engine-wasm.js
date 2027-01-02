@@ -221,7 +221,8 @@ function compileFunction({ params, locals, body }, importIndex, functionIndex, o
                         ...place(first, array, 'rows'), ...arrayInfo(array, 'columns'), INTEGER.multiply, ...place(second, array, 'columns'), I32_ADD
                     ]),
                     ...(channel === undefined ? [] : [I32_CONST, 2, BITS.left, I32_CONST, channel, I32_ADD]),
-                    I32_CONST, size, BITS.left, I32_ADD, ...load
+                    // What makes it a 64-bit number comes after the three bytes that load it.
+                    I32_CONST, size, BITS.left, I32_ADD, ...(node.type ? load.slice(0, 3) : load)
                 ];
             }
             case 'neighbor': return [

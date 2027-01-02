@@ -35,8 +35,8 @@ export type Expression =
   | {op: 'bits'; name: BitOperation; type: 'i32' | 'u32'; left: Expression; right: Expression}
   /** A value from outside the function that was read when the task started; always a number. */
   | {op: 'outer'; index: number}
-  /** One number of an array: by its place, by row and column, or also by channel for a picture. All count from 0. */
-  | {op: 'read'; array: number; at: readonly [Expression] | readonly [Expression, Expression]; channel?: number}
+  /** One number of an array: by its place, by row and column, or also by channel for a picture. All count from 0. With a type, the array holds that type. */
+  | {op: 'read'; type?: 'f32' | 'i32' | 'u32'; array: number; at: readonly [Expression] | readonly [Expression, Expression]; channel?: number}
   /** A cell of the table that the steps go through, counted from the own one. Only for a kernel with `grid`. */
   | {op: 'neighbor'; right: Expression; down: Expression}
   | {op: 'size'; array: number; what: 'length' | 'rows' | 'columns'}
@@ -85,7 +85,7 @@ export function typeOf(expression: Expression): ValueType {
   switch (expression.op) {
     case 'param': case 'local': case 'call': case 'convert': case 'bits': return expression.type;
     case 'true': case 'false': case 'lt': case 'gt': case 'equals': case 'and': case 'or': case 'not': return 'bool';
-    case 'outer': case 'read': case 'size': case 'neighbor': return 'num';
+    case 'outer': case 'size': case 'neighbor': return 'num';
     case 'checked': return typeOf(expression.value);
     default: return expression.type ?? 'num';
   }

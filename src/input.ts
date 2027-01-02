@@ -104,6 +104,11 @@ function limit(count: number, max: number): void {
   if (count > max) throw new ComputeError('LIMIT', `${count} items are more than the ${max} a task ${max === MAX_ITEMS ? 'without a buffer ' : ''}can take.`);
 }
 
+/** One value that a block was given, as a number or as text. */
+export function readValue(value: unknown, rule: ItemRule, what: string): number {
+  return toNumber(typeof value === 'string' && value.trim() === '' ? value : parse(value, what), rule, () => what);
+}
+
 /** `what` is asked only for an error, as making a text for each of millions of items takes longer than the check. */
 function toNumber(value: unknown, {rule, type}: ItemRule, what: (item: number) => string, item?: number): number {
   const name = () => what(item!);

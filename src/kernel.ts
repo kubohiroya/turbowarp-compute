@@ -13,6 +13,8 @@ export interface Kernel<P extends Program | Handwritten = Program> {
   readonly arrays?: readonly ArrayKind[];
   /** Wanted are the numbers of the items for which the program, a condition, is true. */
   readonly collect?: true;
+  /** Each item stands for the next `FOLD` ones, which the program combines. `items` is how they are stored in the last of its arrays. */
+  readonly fold?: {readonly items?: ArrayKind};
   /** The items are the cells of a table, and the results are the items of the next step. */
   readonly grid?: GridRule;
 }

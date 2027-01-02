@@ -13,6 +13,8 @@ export const japaneseLabels = {
     promiseCollect: '番号を集める 関数 [FUNCTION] が真になる [ITEMS] の番号を 引数 [ARGS] 実行先 [ENGINE] バッファー [BUFFER] に入れる',
     startSteps: '表のマスを進める 関数 [FUNCTION] で [ITEMS] を [TIMES] 回 まわり [AROUND] マスまで 端の外 [EDGE] 引数 [ARGS] 実行先 [ENGINE] 結果をバッファー [BUFFER] に入れ 終わったら [THEN] を呼ぶ',
     promiseSteps: '表のマスを進める 関数 [FUNCTION] で [ITEMS] を [TIMES] 回 まわり [AROUND] マスまで 端の外 [EDGE] 引数 [ARGS] 実行先 [ENGINE] 結果をバッファー [BUFFER] に入れる',
+    startReduce: '計算して1つにまとめる 関数 [FUNCTION] を [ITEMS] に 引数 [ARGS] まとめる関数 [COMBINE] 初期値 [INITIAL] 実行先 [ENGINE] 終わったら [THEN] を呼ぶ',
+    promiseReduce: '計算して1つにまとめる 関数 [FUNCTION] を [ITEMS] に 引数 [ARGS] まとめる関数 [COMBINE] 初期値 [INITIAL] 実行先 [ENGINE]',
     neighbor: 'まわりのマス 右へ [RIGHT] 下へ [DOWN]',
     setBuffer: 'バッファー [BUFFER] を [NUMBERS] にする（[TYPE]）',
     buffer: 'バッファー [BUFFER]',

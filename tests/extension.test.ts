@@ -6,6 +6,7 @@ import {fromFlags} from '../src/collect.js';
 import {ComputeError} from '../src/errors.js';
 import {createJsEngine} from '../src/engine-js.js';
 import {ComputeExtension} from '../src/extension.js';
+import {FOLD, foldItems} from '../src/fold.js';
 import {CALL_BLOCKS_PORT, FUNCTION_CALLS_PORT, type CallResult, type FunctionCallsPort, type FunctionSource, type SavedBlocks} from '../src/function-port.js';
 import type {Kernel} from '../src/kernel.js';
 import {japaneseLabels} from '../src/japanese-labels.js';
@@ -35,12 +36,14 @@ function finish(index = submitted.length - 1, failure?: ComputeError): void {
   if (entry.settled) return;
   entry.settled = true;
   const {request: {kernel, input, args, outer = [], arrays}, callbacks} = entry;
-  const stats = {totalMs: 1.234, workMs: 1, engine: 'wasm' as const};
+  const stats = {totalMs: 1.234, workMs: 1, runMs: 1, engine: 'wasm' as const};
   let outcome: TaskOutcome;
   if (failure) outcome = {state: failure.code === 'CANCELLED' ? 'cancelled' : 'failed', error: failure, stats};
   else {
-    const count = 'items' in input ? input.items.length : input.count;
-    const result = createJsEngine(kernel as Kernel)({start: 0, count, args, outer, ...(arrays ? {arrays} : {}), ...('items' in input ? {items: input.items} : {})});
+    const size = 'items' in input ? input.items.length : input.count;
+    const {fold} = kernel, count = fold ? Math.ceil(size / FOLD) : size;
+    const read = [...(arrays ?? []), ...(fold?.items && 'items' in input ? [foldItems(fold.items, input.items)] : [])];
+    const result = createJsEngine(kernel as Kernel)({start: 0, count, args: fold ? [...args, 0] : args, outer, arrays: read, ...(!fold && 'items' in input ? {items: input.items} : {})});
     if (!('values' in result)) throw new Error('fault');
     outcome = {state: 'done', values: kernel.collect ? fromFlags(result.values, 0) : result.values, stats};
   }
@@ -277,12 +280,12 @@ describe('starting a task', () => {
     };
     expect(step()).toBe('');
     expect(submitted[0]!.request).toMatchObject({grid: {rows: 2, columns: 2, times: 3}, kernel: {grid: {around: 2, edge: 'wrap'}}, input: {items: Float64Array.of(1, 2, 3, 4)}});
-    submitted[0]!.callbacks.onSettled({state: 'done', values: Float64Array.of(2, 1, 4, 3), stats: {totalMs: 1, workMs: 1}});
+    submitted[0]!.callbacks.onSettled({state: 'done', values: Float64Array.of(2, 1, 4, 3), stats: {totalMs: 1, workMs: 1, runMs: 1}});
     expect(calls[0]!.args).toEqual({result: 'out', error: '', task: 1});
     expect(arrays.read(arrays.parse(extension.bufferArray({BUFFER: 'out'}, util))).shape).toEqual([2, 2]);
     extension.promiseSteps({...args, ITEMS: extension.buffer({BUFFER: 'out'})}, util);
     expect(submitted[1]!.request.input).toEqual({items: Float64Array.of(2, 1, 4, 3)});
-    submitted[1]!.callbacks.onSettled({state: 'done', values: Float64Array.of(1, 2, 3, 4), stats: {totalMs: 1, workMs: 1}});
+    submitted[1]!.callbacks.onSettled({state: 'done', values: Float64Array.of(1, 2, 3, 4), stats: {totalMs: 1, workMs: 1, runMs: 1}});
     expect(await adopted[0]).toBe('out');
 
     expect(step({ITEMS: '[1,2]'})).toContain('must be a table');
@@ -293,6 +296,47 @@ describe('starting a task', () => {
     start('shift', '[1]');
     expect(extension.lastError()).toContain('only a function that steps through a table can do');
     expect([submitted.length, extension.neighbor()]).toEqual([2, '']);
+  });
+
+  it('reduces items to one value, without a buffer', async () => {
+    define(source({sum: 'number', x: 'number'}, 'add'), give(op('add', op('add', arg('sum'), arg('x')), op('multiply', 0, variable('speed')))));
+    define(source({a: 'boolean', b: 'boolean'}, 'either'), give(op('or', arg('a'), arg('b'))));
+    define({...source({a: 'integer', b: 'integer'}, 'whole'), returns: {type: 'integer'}}, give(op('add', arg('a'), arg('b'))));
+    const args = {FUNCTION: 'scale', ITEMS: '[1,2,3]' as unknown, ARGS: '{"by":10}', COMBINE: 'add', INITIAL: '100' as unknown, ENGINE: 'auto'};
+    const reduce = (changed: Partial<typeof args> = {}) => {
+      extension.startReduce({...args, THEN: 'show', ...changed}, util);
+      return extension.lastError();
+    };
+    expect(reduce()).toBe('');
+    finish();
+    expect(calls[0]!.args).toEqual({result: 160, error: '', task: 1});
+    expect([info('state'), info('progress'), info('engine')]).toEqual(['done', 100, 'wasm']);
+
+    // Two rounds: 300 numbers from 0, with a variable that each of the functions reads.
+    extension.promiseReduce({...args, FUNCTION: 'faster', ITEMS: '300', ARGS: '{}'}, util);
+    finish(1);
+    finish(2);
+    expect(await adopted[0]).toBe(3 * 44_850 + 100);
+    expect(submitted[2]!.request).toMatchObject({input: {items: {length: 2}}, fold: {covers: 256, total: 300}});
+
+    reduce({FUNCTION: 'big', COMBINE: 'either', INITIAL: 'false', ARGS: '{}'});
+    finish();
+    expect(calls[1]!.args).toMatchObject({result: false});
+    reduce({ITEMS: '[]', INITIAL: 7});
+    finish();
+    expect(calls[2]!.args).toMatchObject({result: 7});
+
+    const sent = submitted.length;
+    for (const [changed, message] of [
+      [{COMBINE: 'half'}, 'half has to take two arguments'], [{COMBINE: 'either'}, 'scale returns a number without a type, but either takes a boolean'],
+      [{COMBINE: 'missing'}, 'no function missing'], [{INITIAL: 'x'}, 'The initial value must be JSON'], [{INITIAL: ''}, 'The initial value must be a number'],
+      [{COMBINE: 'whole', INITIAL: 0.5}, 'The initial value must be a whole number'], [{ITEMS: '4294967296'}, 'LIMIT: 4294967296 items'],
+      [{ITEMS: '16777218', ENGINE: 'webgpu'}, 'Give it the type uint32'], [{INITIAL: 16_777_217, ENGINE: 'webgpu'}, 'WebGPU works with 32-bit numbers']
+    ] as const) expect(reduce(changed)).toContain(message);
+    extension.implement({FUNCTION: 'add', LANGUAGE: 'wat', SOURCE: '(func (param f64 f64) (result f64) (local.get 0))'}, util);
+    expect(reduce()).toContain('is written by hand for this engine, but reducing works only with blocks');
+    await Promise.resolve();
+    expect([submitted.length, calls.at(-1)!.args]).toEqual([sent, {result: '', error: info('error'), task: extension.lastTask()}]);
   });
 
   it('computes with arrays of other extensions, and gives them copies of its buffers', () => {
@@ -394,7 +438,7 @@ describe('starting a task', () => {
       else {
         const values = Float64Array.of(2, 4, 600);
         change(values);
-        engine!.callbacks.onSettled({state: 'done', values, stats: {totalMs: 1, workMs: 1}});
+        engine!.callbacks.onSettled({state: 'done', values, stats: {totalMs: 1, workMs: 1, runMs: 1}});
       }
       return answer;
     };
@@ -550,6 +594,8 @@ describe('the blocks', () => {
     for (const block of definitions.blocks) {
       expect(extension[block.opcode as keyof ComputeExtension]).toBeTypeOf('function');
       expect(names(japaneseLabels[block.opcode]!)).toEqual(names(block.text));
+      // The VM puts the text right behind a mark with a number, which a digit would continue.
+      for (const label of [block.text, japaneseLabels[block.opcode]!]) expect(label).not.toMatch(/^\d/u);
       expect(Object.keys(block.arguments).sort()).toEqual(names(block.text));
     }
     const japanese = createExtension(host('ja')).getInfo() as {blocks: {text: string}[]; menus: {taskInfo: {items: {text: string}[]}}};
