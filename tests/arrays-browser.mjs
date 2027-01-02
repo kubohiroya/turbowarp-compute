@@ -1,4 +1,5 @@
 // Functions that read arrays, in real Workers and with WebGPU. `--gpu` uses the real one, and `--time` takes larger sizes and the time.
+// `--collect` leaves out everything but collecting numbers.
 import assert from 'node:assert/strict';
 import console from 'node:console';
 import process from 'node:process';
@@ -50,7 +51,7 @@ try {
   }, [name, size, rounds]);
 
   const sizes = timed ? {blur: [256, 512], turn: [512, 1024], product: [64, 256, 512], unhappy: [256, 1024]} : {blur: [40], turn: [40], product: [24], unhappy: [150]};
-  for (const [name, all] of Object.entries(sizes)) {
+  for (const [name, all] of process.argv.includes('--collect') ? [] : Object.entries(sizes)) {
     for (const size of all) {
       const found = await compare(name, size, timed ? 3 : 1);
       console.log(JSON.stringify(found));
@@ -60,6 +61,38 @@ try {
       else assert.ok(found.differing.webgpu <= found.items * 0.01, `${name}: ${found.differing.webgpu} items differ`);
     }
   }
+  const collecting = await page.evaluate(async ([sizes, rounds, engines]) => {
+    const {isUnhappy: made, TaskManager, makeWorker, createJsEngine} = globalThis.lab;
+    const manager = new TaskManager({createWorker: makeWorker});
+    const all = [];
+    for (const size of sizes) {
+      const arrays = made.arrays(size).slice(0, made.lowered.arrays.length), kernel = made.kernel(arrays), count = made.count(size);
+      const {values} = createJsEngine(kernel)({start: 0, count, args: made.args, outer: [], arrays});
+      const expected = [];
+      values.forEach((value, index) => { if (value) expected.push(index); });
+      const found = {cells: count, found: expected.length};
+      for (const engine of engines) {
+        for (const collect of [true, undefined]) {
+          const times = [];
+          for (let round = 0; round < rounds; round++) {
+            const outcome = await new Promise((resolve) => {
+              manager.submit({kernel: {...kernel, ...(collect ? {collect} : {})}, engine, input: {count}, args: made.args, arrays, timeoutMs: 0}, {onSettled: resolve});
+            });
+            if (outcome.state !== 'done') throw new Error(`${engine}: ${outcome.error.message}`);
+            times.push(Math.round(outcome.stats.totalMs * 10) / 10);
+            if (collect && (outcome.values.length !== expected.length || outcome.values.some((value, index) => value !== expected[index]))) throw new Error(`${engine}: other numbers`);
+          }
+          found[`${engine}${collect ? '' : ', all results'}`] = times;
+        }
+      }
+      all.push(found);
+    }
+    manager.release();
+    return all;
+  }, timed ? [[1024, 2048], 7, ['wasm', 'webgpu']] : [[150], 1, ['js', 'wasm', 'webgpu']]);
+  for (const found of collecting) console.log(JSON.stringify(found));
+  assert.ok(collecting.every(({cells, found}) => found > 0 && found < cells));
+
   const outside = await page.evaluate(async () => {
     const {TaskManager, makeWorker} = globalThis.lab;
     const program = {version: 2, functions: [], outer: 0, params: [{name: 'i', type: 'num'}], locals: [], result: 'num',

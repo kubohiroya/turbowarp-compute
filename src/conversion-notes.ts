@@ -22,9 +22,12 @@ export interface ConversionNotesPort {
 export interface Use {
   callee: string;
   targetId: string;
+  /** Some block needs it to be a condition. */
+  collect?: true;
 }
 
-const STARTS = new Set(['startItems', 'startCount', 'startInto', 'promiseItems', 'promiseCount', 'promiseInto']);
+const COLLECTS = new Set(['startCollect', 'promiseCollect']);
+const STARTS = new Set([...COLLECTS, 'startItems', 'startCount', 'startInto', 'promiseItems', 'promiseCount', 'promiseInto']);
 
 /** What a person typed or chose in the input, unless there is a reporter in it. */
 function typed(block: SavedBlock, name: string, blocks: SavedBlocks): string | undefined {
@@ -55,12 +58,12 @@ export function readUses(targets: readonly {id: string; blocks: {_blocks: SavedB
       }
       // `compare` always works the blocks out as well.
       const engine = starting ? typed(block, 'ENGINE', blocks) : 'js';
-      starts.push({callee, targetId, language: engine === 'js' ? undefined : engine === 'webgpu' ? 'wgsl' : 'wat'});
+      starts.push({callee, targetId, ...(COLLECTS.has(name) ? {collect: true} : {}), language: engine === 'js' ? undefined : engine === 'webgpu' ? 'wgsl' : 'wat'});
     }
   }
   const uses = new Map<string, Use>();
   for (const {language, ...use} of starts) {
-    if (language === undefined || !written.has(key(use, language))) uses.set(key(use), use);
+    if (language === undefined || !written.has(key(use, language))) uses.set(key(use), {...uses.get(key(use)), ...use});
   }
   return [...uses.values()];
 }

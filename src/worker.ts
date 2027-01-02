@@ -1,4 +1,5 @@
 import {expose, transfer} from 'comlink';
+import {fromFlags} from './collect.js';
 import type {ComputeErrorCode} from './errors.js';
 import {createGpuEngine, EngineError, releaseArrays} from './engine-gpu.js';
 import {createJsEngine} from './engine-js.js';
@@ -25,7 +26,7 @@ export interface RangeRequest {
 /** `failed` is about the engine and not about one item. */
 export type RangeResponse = (RangeResult | {failed: ComputeErrorCode; message: string}) & {engine: EngineName; ms: number};
 
-interface Ready {engine: EngineName; run: RunRange | RunRangeLater}
+interface Ready {engine: EngineName; run: RunRange | RunRangeLater; collect?: true | undefined}
 
 /** Plain functions, so tests can use them without a Worker. */
 export function createComputeWorker() {
@@ -41,7 +42,7 @@ export function createComputeWorker() {
       let kernel = ready.get(id);
       if (!kernel) {
         if (!prepare) throw new Error('The kernel was not sent.');
-        kernel = start(prepare.kernel, prepare.engine);
+        kernel = {...start(prepare.kernel, prepare.engine), collect: prepare.kernel.collect};
         ready.set(id, kernel);
       }
       if (task !== undefined && arrays) kept.set(task, arrays);
@@ -50,12 +51,14 @@ export function createComputeWorker() {
       let result;
       try {
         result = await kernel.run(read ? {...range, arrays: read} : range, limitMs);
+        if (kernel.collect && 'values' in result) result = {found: fromFlags(result.values, range.start)};
       } catch (error) {
         if (!(error instanceof EngineError)) throw error;
         result = {failed: error.code, message: error.message};
       }
       const response = {...result, engine: kernel.engine, ms: performance.now() - before};
-      return 'values' in response ? transfer(response, [response.values.buffer]) : response;
+      if ('values' in response) return transfer(response, [response.values.buffer]);
+      return 'found' in response ? transfer(response, [response.found.buffer]) : response;
     }
   };
 }

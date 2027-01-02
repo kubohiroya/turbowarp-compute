@@ -9,6 +9,8 @@ export const japaneseLabels: Readonly<Record<string, string>> = {
   cancelTask: '計算 [TASK] を取り消す',
   startInto: '計算を開始 関数 [FUNCTION] を [ITEMS] に 引数 [ARGS] 実行先 [ENGINE] 結果をバッファー [BUFFER] に入れ 終わったら [THEN] を呼ぶ',
   promiseInto: '計算を開始 関数 [FUNCTION] を [ITEMS] に 引数 [ARGS] 実行先 [ENGINE] 結果をバッファー [BUFFER] に入れる',
+  startCollect: '番号を集める 関数 [FUNCTION] が真になる [ITEMS] の番号を 引数 [ARGS] 実行先 [ENGINE] バッファー [BUFFER] に入れ 終わったら [THEN] を呼ぶ',
+  promiseCollect: '番号を集める 関数 [FUNCTION] が真になる [ITEMS] の番号を 引数 [ARGS] 実行先 [ENGINE] バッファー [BUFFER] に入れる',
   setBuffer: 'バッファー [BUFFER] を [NUMBERS] にする（[TYPE]）',
   buffer: 'バッファー [BUFFER]',
   bufferArray: 'バッファー [BUFFER] を配列データに写す',

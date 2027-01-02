@@ -1,4 +1,5 @@
 import { releaseProxy, wrap } from 'comlink';
+import { join } from './collect.js';
 import { ComputeError } from './errors.js';
 export const DEFAULT_TIMEOUT_MS = 30000;
 /** The Worker of the GPU keeps the time itself. It is ended only if it does not answer after this long. */
@@ -45,7 +46,7 @@ export class TaskManager {
         const lane = request.engine === 'webgpu' ? 'gpu' : 'cpu';
         const task = {
             id: this.nextId++, request, lane, kernelId: this.kernelId(request), callbacks, total,
-            values: new Float64Array(total), waiting: ranges(total, lane === 'gpu' ? 1 : this.size.cpu * RANGES_PER_WORKER),
+            values: new Float64Array(request.kernel.collect ? 0 : total), found: new Map(), waiting: ranges(total, lane === 'gpu' ? 1 : this.size.cpu * RANGES_PER_WORKER),
             size: lane === 'gpu' ? GPU_RANGE : Infinity,
             done: 0, submitted: this.now(), workMs: 0, engine: undefined, started: undefined, timer: undefined
         };
@@ -156,7 +157,7 @@ export class TaskManager {
             slot.proven = true;
             this.free(slot);
             // A task that settled in the meantime ends its Workers, so an answer always belongs to a live one.
-            this.accept(task, start, response);
+            this.accept(task, start, count, response);
         }
         catch (error) {
             this.free(slot);
@@ -167,7 +168,7 @@ export class TaskManager {
         }
         this.pump();
     }
-    accept(task, start, response) {
+    accept(task, start, count, response) {
         if (!this.tasks.has(task.id))
             return;
         task.engine = response.engine;
@@ -180,10 +181,13 @@ export class TaskManager {
             this.settle(task, response.outside ? new ComputeError('OUTSIDE', `Item ${response.fault} (from 0) reads a place that an array does not have.`, { item: response.fault }) : new ComputeError('NUMERIC', `Item ${response.fault} (from 0) gives a value that is not a finite number, or compares one.`, { item: response.fault }));
             return;
         }
-        task.values.set(response.values, start);
-        task.done += response.values.length;
+        if ('found' in response)
+            task.found.set(start, response.found);
+        else
+            task.values.set(response.values, start);
+        task.done += count;
         if (task.lane === 'gpu')
-            task.size = nextSize(response.values.length, response.ms);
+            task.size = nextSize(count, response.ms);
         guard(() => task.callbacks.onProgress?.(task.done, task.total));
         if (task.done === task.total)
             this.settle(task);
@@ -204,7 +208,7 @@ export class TaskManager {
         const stats = {
             totalMs: this.now() - task.submitted, workMs: task.workMs, ...(task.engine ? { engine: task.engine } : {})
         };
-        const outcome = !error ? { state: 'done', values: task.values, stats }
+        const outcome = !error ? { state: 'done', values: task.request.kernel.collect ? join(task.found) : task.values, stats }
             : { state: error.code === 'CANCELLED' ? 'cancelled' : 'failed', error, stats };
         queueMicrotask(() => guard(() => task.callbacks.onSettled(outcome)));
         this.pump();

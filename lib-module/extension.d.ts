@@ -36,9 +36,14 @@ export declare class ComputeExtension implements TurboWarpExtension {
     startInto(args: StartArgs & Items & Into & {
         THEN: unknown;
     }, util: BlockUtility): void;
+    startCollect(args: StartArgs & Items & Into & {
+        THEN: unknown;
+    }, util: BlockUtility): void;
     promiseItems(args: StartArgs & Items, util: BlockUtility): string;
     promiseCount(args: StartArgs & Count, util: BlockUtility): string;
     promiseInto(args: StartArgs & Items & Into, util: BlockUtility): string;
+    promiseCollect(args: StartArgs & Items & Into, util: BlockUtility): string;
+    private target;
     private itemsOf;
     private countOf;
     lastTask(): number | string;
@@ -104,6 +109,7 @@ export declare class ComputeExtension implements TurboWarpExtension {
     private programFor;
     /** The outcome of a task that is done, in the buffer if there is one. */
     private keep;
+    private store;
     private callBack;
     private conversionNotes;
     private sourceOf;

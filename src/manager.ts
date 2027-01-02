@@ -1,4 +1,5 @@
 import {releaseProxy, wrap, type Remote} from 'comlink';
+import {join} from './collect.js';
 import {ComputeError} from './errors.js';
 import type {AnyKernel} from './kernel.js';
 import type {ReadArray} from './read-arrays.js';
@@ -28,7 +29,8 @@ export interface TaskStats {
 }
 
 export type TaskOutcome =
-  | {state: 'done'; values: Float64Array<ArrayBuffer>; stats: TaskStats}
+  /** For a kernel that collects, the numbers of the items it found in rising order. */
+  | {state: 'done'; values: Float64Array<ArrayBuffer> | Uint32Array<ArrayBuffer>; stats: TaskStats}
   | {state: 'failed' | 'cancelled'; error: ComputeError; stats: TaskStats};
 
 export interface TaskCallbacks {
@@ -82,6 +84,8 @@ interface Task {
   callbacks: TaskCallbacks;
   total: number;
   values: Float64Array<ArrayBuffer>;
+  /** What was found, by the start of the range. */
+  found: Map<number, Uint32Array<ArrayBuffer>>;
   /** Ranges that no Worker took yet. */
   waiting: {start: number; count: number}[];
   /** How many items the next range takes at most. */
@@ -143,7 +147,7 @@ export class TaskManager {
     const lane = request.engine === 'webgpu' ? 'gpu' : 'cpu';
     const task: Task = {
       id: this.nextId++, request, lane, kernelId: this.kernelId(request), callbacks, total,
-      values: new Float64Array(total), waiting: ranges(total, lane === 'gpu' ? 1 : this.size.cpu * RANGES_PER_WORKER),
+      values: new Float64Array(request.kernel.collect ? 0 : total), found: new Map(), waiting: ranges(total, lane === 'gpu' ? 1 : this.size.cpu * RANGES_PER_WORKER),
       size: lane === 'gpu' ? GPU_RANGE : Infinity,
       done: 0, submitted: this.now(), workMs: 0, engine: undefined, started: undefined, timer: undefined
     };
@@ -251,7 +255,7 @@ export class TaskManager {
       slot.proven = true;
       this.free(slot);
       // A task that settled in the meantime ends its Workers, so an answer always belongs to a live one.
-      this.accept(task, start, response);
+      this.accept(task, start, count, response);
     } catch (error) {
       this.free(slot);
       // What the Worker reports as an error is about the kernel. It may have been left half prepared.
@@ -261,7 +265,7 @@ export class TaskManager {
     this.pump();
   }
 
-  private accept(task: Task, start: number, response: RangeResponse): void {
+  private accept(task: Task, start: number, count: number, response: RangeResponse): void {
     if (!this.tasks.has(task.id)) return;
     task.engine = response.engine;
     task.workMs += response.ms;
@@ -275,9 +279,10 @@ export class TaskManager {
         `Item ${response.fault} (from 0) gives a value that is not a finite number, or compares one.`, {item: response.fault}));
       return;
     }
-    task.values.set(response.values, start);
-    task.done += response.values.length;
-    if (task.lane === 'gpu') task.size = nextSize(response.values.length, response.ms);
+    if ('found' in response) task.found.set(start, response.found);
+    else task.values.set(response.values, start);
+    task.done += count;
+    if (task.lane === 'gpu') task.size = nextSize(count, response.ms);
     guard(() => task.callbacks.onProgress?.(task.done, task.total));
     if (task.done === task.total) this.settle(task);
   }
@@ -294,7 +299,7 @@ export class TaskManager {
     const stats: TaskStats = {
       totalMs: this.now() - task.submitted, workMs: task.workMs, ...(task.engine ? {engine: task.engine} : {})
     };
-    const outcome: TaskOutcome = !error ? {state: 'done', values: task.values, stats}
+    const outcome: TaskOutcome = !error ? {state: 'done', values: task.request.kernel.collect ? join(task.found) : task.values, stats}
       : {state: error.code === 'CANCELLED' ? 'cancelled' : 'failed', error, stats};
     queueMicrotask(() => guard(() => task.callbacks.onSettled(outcome)));
     this.pump();

@@ -2,6 +2,7 @@ import {installArrays} from '@kubohiroya/turbowarp-arrays/port';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import definitions from '../src/block-definitions.json' with {type: 'json'};
 import {bundleModuleMetadata, createExtension} from '../src/bundle-module.js';
+import {fromFlags} from '../src/collect.js';
 import {ComputeError} from '../src/errors.js';
 import {createJsEngine} from '../src/engine-js.js';
 import {ComputeExtension} from '../src/extension.js';
@@ -40,7 +41,7 @@ function finish(index = submitted.length - 1, failure?: ComputeError): void {
     const count = 'items' in input ? input.items.length : input.count;
     const result = createJsEngine(kernel as Kernel)({start: 0, count, args, outer, ...(arrays ? {arrays} : {}), ...('items' in input ? {items: input.items} : {})});
     if (!('values' in result)) throw new Error('fault');
-    outcome = {state: 'done', values: result.values, stats};
+    outcome = {state: 'done', values: kernel.collect ? fromFlags(result.values, 0) : result.values, stats};
   }
   callbacks.onSettled(outcome);
 }
@@ -210,6 +211,26 @@ describe('starting a task', () => {
     expect(extension.lastError()).toContain('64 bits');
     start('wide', '[1]');
     expect(extension.lastError()).toBe('');
+  });
+
+  it('collects the numbers of the items for which a function is true', async () => {
+    const collect = (FUNCTION: string, ITEMS: unknown, ENGINE = 'auto') =>
+      extension.startCollect({FUNCTION, ITEMS, ARGS: '{}', BUFFER: 'found', THEN: 'show', ENGINE}, util);
+    const found = () => Array.from({length: extension.bufferLength({BUFFER: 'found'})}, (_, INDEX) => extension.bufferItem({BUFFER: 'found', INDEX}));
+    collect('big', '[6,1,9,5,7]');
+    finish();
+    expect([found(), calls[0]!.args]).toEqual([[0, 2, 4], {result: 'found', error: '', task: 1}]);
+    // They can be the items of the next task, and keep their type.
+    collect('big', extension.buffer({BUFFER: 'found'}));
+    expect(submitted[1]!.request.input).toEqual({items: Float64Array.of(0, 2, 4)});
+    finish();
+    expect([found(), info('state'), extension.lastError()]).toEqual([[], 'done', '']);
+    extension.promiseCollect({FUNCTION: 'big', ITEMS: 8, ARGS: '{}', BUFFER: 'found', ENGINE: 'js'}, util);
+    finish();
+    expect([await adopted[0], found()]).toEqual(['found', [6, 7]]);
+    collect('half', 3);
+    expect(extension.lastError()).toBe('NOT_CONVERTIBLE: To collect numbers, half has to return true or false, not a number.');
+    expect([submitted.length, found()]).toEqual([3, [6, 7]]);
   });
 
   it('keeps numbers in buffers from one task to the next', () => {

@@ -10,6 +10,8 @@ export interface Kernel<P extends Program | Handwritten = Program> {
     readonly bindings: readonly Binding[];
     /** The arrays that the program reads. Their sizes can differ from task to task, but not how they are stored. */
     readonly arrays?: readonly ArrayKind[];
+    /** Wanted are the numbers of the items for which the program, a condition, is true. */
+    readonly collect?: true;
 }
 export type AnyKernel = Kernel<Program | Handwritten>;
 export interface Range {
@@ -25,9 +27,11 @@ export interface Range {
     /** The same object for all ranges of a task, so that an engine prepares it only once. */
     arrays?: readonly ReadArray[];
 }
-/** Results of a range, or the item that stopped it, because a number that cannot be used came up or an array has no such place. */
+/** Results of a range, or the numbers of the items it found in rising order, or the item that stopped it, because a number that cannot be used came up or an array has no such place. */
 export type RangeResult = {
     values: Float64Array<ArrayBuffer>;
+} | {
+    found: Uint32Array<ArrayBuffer>;
 } | {
     fault: number;
     outside?: true;

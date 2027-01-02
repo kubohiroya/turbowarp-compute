@@ -88,7 +88,7 @@ const product = make(['item'], [], lower([number('product', 'i'), save([
  * Schelling's model of segregation: 1 where somebody has too few neighbours of the same kind. Opposite edges meet.
  * After https://github.com/kubohiroya/webgpu-react-bitmap-viewport (MIT).
  */
-const unhappy = make(['item', {arg: 0}], [0.55], lower([number('unhappy', 'i', 'tolerance'), save([
+const unhappyFunctions: Parameters<typeof lower> = [[number('unhappy', 'i', 'tolerance'), save([
   set('x', op('mod', arg('i'), sizeOf('town', 'columns'))), set('y', floorDivide(arg('i'), sizeOf('town', 'columns'))),
   set('kind', cell('town', get('y'), get('x'))),
   when(op('equals', get('kind'), 0), [give(0)]),
@@ -103,11 +103,17 @@ const unhappy = make(['item', {arg: 0}], [0.55], lower([number('unhappy', 'i', '
   give(0)
 ])], [number('at', 'x', 'y'), save([
   give(cell('town', op('mod', arg('y'), sizeOf('town', 'rows')), op('mod', arg('x'), sizeOf('town', 'columns'))))
-])]), (size) => {
+])]];
+const town = (size: number): ReadArray[] => {
   const random = randomNumbers(size);
   const kinds = Uint8Array.from({length: size * size}, () => (random(4) === 0 ? 0 : 1 + random(5)));
   // One for each sprite whose function reads the variable.
   return [0, 1].map(() => ({kind: 'u8', numbers: kinds, rows: size, columns: size}));
-}, (size) => size * size);
+};
+const unhappy = make(['item', {arg: 0}], [0.55], lower(...unhappyFunctions), town, (size) => size * size);
+/** The same as a condition, for collecting. */
+export const isUnhappy = make(['item', {arg: 0}], [0.55], lower([number('isUnhappy', 'i', 'tolerance'), save([
+  give(op('equals', call('unhappy', {i: arg('i'), tolerance: arg('tolerance')}), 1))
+])], ...unhappyFunctions), town, (size) => size * size);
 
 export const arrayPrograms = {blur, turn, product, unhappy};
