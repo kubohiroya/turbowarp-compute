@@ -243,7 +243,7 @@ fn kernel(x: f32, by: f32) -> f32 { return x * by; }
 
 ## Load the extension
 
-Load it unsandboxed from `https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-compute@0.11.0/dist/compute.js`. WebGPU, variables and calls need 0.2.0 or newer, number types 0.3.0, buffers and handwritten functions 0.4.0, marks in the editor 0.5.0, arrays of other extensions 0.6.0, reading arrays inside a function 0.7.0, collecting numbers 0.8.0, stepping a grid 0.9.0, reducing to one value 0.10.0, ending when the cells settle 0.11.0.
+Load it unsandboxed from `https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-compute@0.11.1/dist/compute.js`. WebGPU, variables and calls need 0.2.0 or newer, number types 0.3.0, buffers and handwritten functions 0.4.0, marks in the editor 0.5.0, arrays of other extensions 0.6.0, reading arrays inside a function 0.7.0, collecting numbers 0.8.0, stepping a grid 0.9.0, reducing to one value 0.10.0, ending when the cells settle 0.11.1.
 
 ## Block reference
 
@@ -654,7 +654,7 @@ Reports whether the blocks of a function can be converted. If not, `last compute
 
 ### `last compute error`
 
-Reports why the last start or conversion check failed, or empty text.
+Reports why the last start or conversion check failed, or empty text. In `try` of Named Functions, a block that fails goes to `if it fails` instead.
 
 | Property | Value |
 |---|---|

@@ -1,5 +1,5 @@
 import {describe, expect, it, vi} from 'vitest';
-import {nextParts} from '../src/engine-gpu-grid.js';
+import {firstFault, nextParts} from '../src/engine-gpu-grid.js';
 import {createJsGridEngine} from '../src/engine-js.js';
 import {createWasmGridEngine} from '../src/engine-wasm.js';
 import {compileGridWgsl} from '../src/engine-wgsl.js';
@@ -104,6 +104,15 @@ describe('the parts of a submission to a GPU', () => {
   it('are no more than can report a fault, and no larger than a GPU takes', () => {
     expect(nextParts({step: 0, tile: 0}, 1, 1000, 5000)).toHaveLength(256);
     expect(nextParts({step: 0, tile: 0}, 100_000, 1, 200_000).map(({first, count}) => [first, count])).toEqual([[0, 65_535], [65_535, 34_465]]);
+  });
+
+  it('takes the first fault of a step, and not the counter after the slots', () => {
+    const faults = new Uint32Array(257).fill(0xffff_ffff);
+    faults.set([599, 30_011, 7]);
+    for (const counter of [0, 301]) {
+      faults[256] = counter;
+      expect(firstFault(faults, [{step: 300, first: 4, count: 4}, {step: 300, first: 8, count: 4}, {step: 301, first: 0, count: 4}], 300)).toBe(599);
+    }
   });
 
   it('keep no more rows than they need in the memory of a workgroup', () => {

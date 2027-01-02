@@ -53,6 +53,7 @@ export interface BlockUtility {
     target: {
         id: string;
     };
+    thread?: object;
 }
 export interface ExtensionModuleMetadata {
     readonly formatVersion: 1;

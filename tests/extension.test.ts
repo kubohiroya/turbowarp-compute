@@ -616,4 +616,13 @@ describe('the blocks', () => {
     expect(japanese.menus.taskInfo.items[0]!.text).toBe('状態');
     expect(bundleModuleMetadata).toEqual({formatVersion: 1, id: 'kubohiroyacompute', unsandboxed: 'required'});
   });
+
+  it('leaves an error to the try of Named Functions', async () => {
+    const inTry = {...util, thread: {}};
+    runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/errors/v1')] = {catches: (thread: object) => thread === inTry.thread};
+    expect(() => extension.setTimeLimit({SECONDS: -1}, inTry)).toThrow(expect.objectContaining({code: 'INVALID_INPUT'}));
+    expect(() => extension.bufferArray({BUFFER: 'none'}, inTry)).toThrow('no buffer none');
+    expect(extension.lastError()).toBe('');
+    expect(extension.canConvert({FUNCTION: 'nothing'}, inTry)).toBe(false);
+  });
 });

@@ -41,6 +41,7 @@ export interface RuntimeLike {
 
 export interface BlockUtility {
   target: {id: string};
+  thread?: object;
 }
 
 export interface ExtensionModuleMetadata {

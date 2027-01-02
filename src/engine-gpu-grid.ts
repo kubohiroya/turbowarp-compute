@@ -31,6 +31,11 @@ export function nextParts(from: {step: number; tile: number}, tiles: number, tim
   return parts;
 }
 
+/** The smallest fault of a step. After the faults of all slots comes a counter, which is not one. */
+export function firstFault(faults: Uint32Array, parts: readonly Part[], step: number): number {
+  return parts.reduce((least, part, slot) => (part.step === step ? Math.min(least, faults[slot]!) : least), NO_FAULT);
+}
+
 /** Runs all steps of a grid on the GPU. Cells come back only after the last one; in between, only faults are looked at, and whether cells still change. */
 export function createGpuGridEngine(kernel: Kernel): RunGrid {
   const attempt = withDevice(compileGridWgsl(kernel), 0, true);
@@ -116,10 +121,10 @@ async function run({device, layout, pipeline}: Prepared, {program: {params, resu
       if (failed) {
         // Later steps worked with what this one left. Cells of it with smaller numbers may be in tiles that are still to come.
         const {step} = failed;
-        let first = parts.reduce((least, part, slot) => (part.step === step ? Math.min(least, faults[slot]!) : least), NO_FAULT);
+        let first = firstFault(faults, parts, step);
         while (at.step === step) {
           const rest = nextParts(at, tiles, step + 1, wanted);
-          first = (await submit(rest)).reduce((least, found) => Math.min(least, found), first);
+          first = Math.min(first, firstFault(await submit(rest), rest, step));
           const end = rest.at(-1)!.first + rest.at(-1)!.count;
           at = end === tiles ? {step: step + 1, tile: 0} : {step, tile: end};
         }

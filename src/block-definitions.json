@@ -775,7 +775,7 @@
       "opcode": "lastError",
       "blockType": "REPORTER",
       "text": "last compute error",
-      "description": "Reports why the last start or conversion check failed, or empty text.",
+      "description": "Reports why the last start or conversion check failed, or empty text. In `try` of Named Functions, a block that fails goes to `if it fails` instead.",
       "arguments": {}
     }
   ],
