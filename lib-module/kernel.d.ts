@@ -1,3 +1,4 @@
+import type { GridRule } from './grid.js';
 import type { ArrayKind, Handwritten, Program } from './ir.js';
 import type { ReadArray } from './read-arrays.js';
 /** Where each parameter of a program gets its value: the item, its number, or the arguments of the task. */
@@ -12,6 +13,8 @@ export interface Kernel<P extends Program | Handwritten = Program> {
     readonly arrays?: readonly ArrayKind[];
     /** Wanted are the numbers of the items for which the program, a condition, is true. */
     readonly collect?: true;
+    /** The items are the cells of a table, and the results are the items of the next step. */
+    readonly grid?: GridRule;
 }
 export type AnyKernel = Kernel<Program | Handwritten>;
 export interface Range {
@@ -34,7 +37,8 @@ export type RangeResult = {
     found: Uint32Array<ArrayBuffer>;
 } | {
     fault: number;
-    outside?: true;
+    outside?: true; /** Of a grid, counted from 0. */
+    step?: number;
 };
 export type RunRange = (range: Range) => RangeResult;
 /** Gives up by itself after `limitMs`, if there is one. */

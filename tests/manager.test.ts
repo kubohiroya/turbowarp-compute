@@ -1,7 +1,9 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {expose} from 'comlink';
+import type {Progress} from '../src/grid.js';
 import type {Kernel} from '../src/kernel.js';
 import {TaskManager, type TaskManagerOptions, type TaskOutcome, type TaskRequest} from '../src/manager.js';
+import {gridPrograms, gridTask, plainSteps} from './grid-programs.js';
 import {createComputeWorker, type RangeRequest, type RangeResponse} from '../src/worker.js';
 
 /** A Worker whose other end lives here and answers when the test says so. */
@@ -9,7 +11,7 @@ class FakeWorker extends EventTarget {
   public static all: FakeWorker[] = [];
   public terminated = false;
   public forgotten: number[] = [];
-  public asked: {request: RangeRequest; answer: (made?: RangeResponse) => void; refuse: (error: Error) => void}[] = [];
+  public asked: {request: RangeRequest; progress?: Progress | undefined; answer: (made?: RangeResponse) => void; refuse: (error: Error) => void}[] = [];
   private readonly channel = new MessageChannel();
 
   public constructor(private readonly automatic: boolean) {
@@ -18,10 +20,10 @@ class FakeWorker extends EventTarget {
     const real = createComputeWorker();
     expose({
       forget: (task: number) => { this.forgotten.push(task); real.forget(task); },
-      run: (request: RangeRequest) => new Promise<RangeResponse>((resolve, reject) => {
-        const answer = (made?: RangeResponse) => resolve(made ?? real.run(request));
+      run: (request: RangeRequest, progress?: Progress) => new Promise<RangeResponse>((resolve, reject) => {
+        const answer = (made?: RangeResponse) => resolve(made ?? real.run(request, progress));
         if (this.automatic) answer();
-        else this.asked.push({request, answer, refuse: reject});
+        else this.asked.push({request, progress, answer, refuse: reject});
       })
     }, this.channel.port1);
     this.channel.port2.addEventListener('message', (event) => this.dispatchEvent(new MessageEvent('message', {data: event.data})));
@@ -149,6 +151,26 @@ describe('the task manager', () => {
     }
     expect((await settled).state).toBe('done');
     expect(FakeWorker.all[0]!.asked.map(({request}) => request.range.count)).toEqual([16384, 65536, 262144, 1048576, 1048576, 558784]);
+  });
+
+  it('gives all steps of a grid to one Worker, and passes on how far it is', async () => {
+    const made = gridPrograms.life;
+    const task = gridTask(made, 20, 30, 5);
+    const request: TaskRequest = {kernel: made.kernel(), input: {items: task.items}, args: [], grid: {rows: 20, columns: 30, times: 5}, engine: 'auto'};
+    const progress: number[][] = [];
+    const outcome = new Promise<TaskOutcome>((resolve) => {
+      manager({automatic: false}).submit(request, {onProgress: (...told) => progress.push(told), onSettled: resolve});
+    });
+    await asked(0);
+    const [{progress: tell, answer}] = FakeWorker.all[0]!.asked as [FakeWorker['asked'][number]];
+    tell!(2);
+    await vi.waitFor(() => expect(progress).toEqual([[2, 5]]));
+    answer();
+    expect(await outcome).toMatchObject({state: 'done', values: plainSteps(made, made.kernel().grid!, task), stats: {engine: 'wasm'}});
+    expect(FakeWorker.all).toHaveLength(1);
+    const faulty = {...kernel(1), grid: {around: 0, edge: 'zero' as const}};
+    const {settled} = submit(manager(), {...request, kernel: faulty, input: {items: Float64Array.of(1, 0)}, grid: {rows: 1, columns: 2, times: 2}});
+    expect((await settled as {error: Error}).error.message).toBe('Item 1 (from 0) in step 1 gives a value that is not a finite number, or compares one.');
   });
 
   it('tells a place that is not there from a wrong number', async () => {

@@ -1,3 +1,4 @@
+import { paddedLength, stepThrough } from './grid.js';
 import { isHandwritten, isInteger, typeOf } from './ir.js';
 import { layOut } from './read-arrays.js';
 import { fit, scratchMath, scratchMod } from './scratch-math.js';
@@ -6,7 +7,7 @@ const F64 = 0x7c, F32 = 0x7d, I32 = 0x7f, VOID = 0x40;
 const GET = 0x20, SET = 0x21, TEE = 0x22, CALL = 0x10, END = 0x0b, RETURN = 0x0f, UNREACHABLE = 0x00;
 const BLOCK = 0x02, LOOP = 0x03, IF = 0x04, ELSE = 0x05, BR = 0x0c, BR_IF = 0x0d, SELECT = 0x1b;
 const I32_CONST = 0x41, I32_EQZ = 0x45, I32_GE = 0x4e, I32_ADD = 0x6a, I32_AND = 0x71, I32_OR = 0x72;
-const F64_EQ = 0x61, F64_NE = 0x62, F64_LT = 0x63, F64_GT = 0x64, F64_GE = 0x66;
+const F64_EQ = 0x61, F64_NE = 0x62, F64_LT = 0x63, F64_GT = 0x64, F64_LE = 0x65, F64_GE = 0x66;
 const F64_ADD = 0xa0, F64_SUB = 0xa1, F64_COPYSIGN = 0xa6, F64_OF_I32 = 0xb7;
 const NATIVE = { abs: 0x99, ceiling: 0x9b, floor: 0x9c, sqrt: 0x9f };
 const ARITHMETIC = { add: F64_ADD, subtract: F64_SUB, multiply: 0xa2, divide: 0xa3 };
@@ -48,7 +49,7 @@ export function compileWasm(kernel) {
     // Imports come first in the numbering of functions. The first round finds them all, the second uses them.
     const compileAll = () => functions.map((body) => ({
         params: body.params.map(({ type }) => wasmType(type)), results: [wasmType(body.result)],
-        body: compileFunction(body, importIndex, (index) => imported.length + index, program.outer, arrays)
+        body: compileFunction(body, importIndex, (index) => imported.length + index, program.outer, arrays, kernel.grid?.around)
     }));
     compileAll();
     const compiled = compileAll();
@@ -108,7 +109,7 @@ export function checkWat(program) {
 }
 const wasmType = (type) => (type === 'num' ? F64 : type === 'f32' ? F32 : I32);
 /** Puts `map` after the functions. The end of the last function is noted in `place`. */
-function assemble({ program: { params, result }, bindings, arrays = [] }, functions, imported, kernel, outerCount, place) {
+function assemble({ program: { params, result }, bindings, arrays = [], grid }, functions, imported, kernel, outerCount, place) {
     // map's own parameters: 0 count, 1 start, 2 input, 3 output, 4... arguments. Its locals are the position and a result.
     const argCount = bindings.reduce((most, binding) => (typeof binding === 'object' ? Math.max(most, binding.arg + 1) : most), 0);
     const at = 4 + argCount + outerCount;
@@ -128,6 +129,7 @@ function assemble({ program: { params, result }, bindings, arrays = [] }, functi
         ...outer.flatMap((index) => [GET, ...u32(4 + argCount + index), 0x24, ...u32(1 + index)]),
         BLOCK, VOID, LOOP, VOID, GET, ...u32(at), GET, 0, I32_GE, BR_IF, 1,
         GET, ...u32(at), 0x24, 0,
+        ...(grid ? [GET, 2, 0x24, ...u32(arrayGlobal(outerCount, arrays.length, 0))] : []),
         GET, 3, ...pass, CALL, ...u32(imported.length + kernel), ...TO_F64[result], ...checked, 0x39, 3, 0,
         ...advance(2, 8), ...advance(3, 8), ...advance(at, 1), BR, 0, END, END
     ]);
@@ -144,11 +146,12 @@ function assemble({ program: { params, result }, bindings, arrays = [] }, functi
         ...section(3, [...functions, 'map'].map((_, index) => u32(2 + index))),
         ...section(5, [[0, 1]]),
         ...section(6, [[I32, 1, I32_CONST, 0, END], ...outer.map(() => [F64, 1, ...f64(0), END]),
-            ...Array.from({ length: 1 + arrays.length * ARRAY_GLOBALS.length }, () => [I32, 1, I32_CONST, 0, END])]),
+            ...Array.from({ length: 1 + arrays.length * ARRAY_GLOBALS.length + (grid ? 2 : 0) }, () => [I32, 1, I32_CONST, 0, END])]),
         ...section(7, [
             [...text('map'), 0, ...u32(imported.length + functions.length)], [...text('memory'), 2, 0], [...text('at'), 3, 0],
             [...text('outside'), 3, ...u32(1 + outerCount)],
-            ...arrays.flatMap((_, array) => ARRAY_GLOBALS.map((name, index) => [...text(`${name}${array}`), 3, ...u32(arrayGlobal(outerCount, array, index))]))
+            ...arrays.flatMap((_, array) => ARRAY_GLOBALS.map((name, index) => [...text(`${name}${array}`), 3, ...u32(arrayGlobal(outerCount, array, index))])),
+            ...(grid ? [[...text('stride'), 3, ...u32(arrayGlobal(outerCount, arrays.length, 1))]] : [])
         ]),
         ...section(10, [...functions.map(({ body }) => body), mapBody])
     ]);
@@ -157,7 +160,7 @@ function assemble({ program: { params, result }, bindings, arrays = [] }, functi
     return bytes;
 }
 const arrayGlobal = (outerCount, array, index) => 2 + outerCount + array * ARRAY_GLOBALS.length + index;
-function compileFunction({ params, locals, body }, importIndex, functionIndex, outerCount, arrays) {
+function compileFunction({ params, locals, body }, importIndex, functionIndex, outerCount, arrays, around = 0) {
     // Three numbers of 64 bits, one of 32 and two integers for passing. The counters of repeat loops follow them.
     const firstLocal = params.length;
     const x = firstLocal + locals.length, y = x + 1, z = x + 2, single = x + 3, m = x + 4, n = x + 5;
@@ -190,6 +193,11 @@ function compileFunction({ params, locals, body }, importIndex, functionIndex, o
         GET, ...u32(x), NATIVE.floor, GET, ...u32(x), F64_EQ, I32_AND,
         I32_EQZ, IF, VOID, I32_CONST, 1, 0x24, ...u32(1 + outerCount), UNREACHABLE, END, GET, ...u32(x), U32_OF_F64
     ];
+    /** How far a neighbour is, as an integer, or a stop if that is too far. */
+    const offset = (value) => [
+        ...expression(value), TEE, ...u32(x), F64_ABS, ...f64(around), F64_LE, GET, ...u32(x), NATIVE.floor, GET, ...u32(x), F64_EQ, I32_AND,
+        I32_EQZ, IF, VOID, I32_CONST, 1, 0x24, ...u32(1 + outerCount), UNREACHABLE, END, GET, ...u32(x), I32_OF_F64
+    ];
     /** The same as f64, for what has no form of its own for 32 bits. */
     const wide = (value) => [...usable(value), ...TO_F64[typeOf(value)]];
     function expression(node) {
@@ -216,6 +224,11 @@ function compileFunction({ params, locals, body }, importIndex, functionIndex, o
                     I32_CONST, size, BITS.left, I32_ADD, ...load
                 ];
             }
+            case 'neighbor': return [
+                0x23, ...u32(arrayGlobal(outerCount, arrays.length, 0)),
+                ...offset(node.down), 0x23, ...u32(arrayGlobal(outerCount, arrays.length, 1)), INTEGER.multiply, I32_ADD,
+                ...offset(node.right), I32_CONST, 3, BITS.left, I32_ADD, ...LOADS.f64.code
+            ];
             case 'checked': return [
                 ...finite(node.value), ...(!node.whole ? [] : typeOf(node) === 'f32'
                     ? [NATIVE32.floor, GET, ...u32(single), F32_NE, IF, VOID, UNREACHABLE, END, GET, ...u32(single)]
@@ -328,6 +341,37 @@ function compileFunction({ params, locals, body }, importIndex, functionIndex, o
 }
 /** Compiles now, so a page that forbids WebAssembly fails here and not in the middle of a task. */
 export function createWasmEngine(kernel) {
+    const { memory, reserve, prepare, call } = instantiate(kernel);
+    return ({ start, count, items, args, outer, arrays }) => {
+        const first = prepare(arrays);
+        // An item without a value is its own number, so it is written out for the module.
+        const size = count * 8;
+        reserve(first + size * 2);
+        if (kernel.bindings.includes('item')) {
+            const input = new Float64Array(memory.buffer, first, count);
+            if (items)
+                input.set(items);
+            else
+                for (let index = 0; index < count; index++)
+                    input[index] = start + index;
+        }
+        return call(count, start, first, first + size, args, outer) ?? { values: new Float64Array(memory.buffer, first + size, count).slice() };
+    };
+}
+export function createWasmGridEngine(kernel) {
+    const { memory, reserve, prepare, call, global } = instantiate(kernel);
+    const rule = kernel.grid;
+    return (task, progress) => {
+        const first = prepare(task.arrays);
+        const { columns, args, outer } = task;
+        const length = paddedLength(task, rule);
+        reserve(first + length * 16);
+        const tables = [0, 1].map((table) => new Float64Array(memory.buffer, first + table * length * 8, length).fill(0));
+        global('stride').value = (columns + 2 * rule.around) * 8;
+        return stepThrough(task, rule, tables, progress, (row, place, from) => call(columns, row * columns, tables[from].byteOffset + place * 8, tables[1 - from].byteOffset + place * 8, args, outer));
+    };
+}
+function instantiate(kernel) {
     const { bytes, imports } = compileWasm(kernel);
     const { exports } = new WebAssembly.Instance(new WebAssembly.Module(bytes), { m: imports });
     const memory = exports.memory;
@@ -352,37 +396,33 @@ export function createWasmEngine(kernel) {
         });
         kept = arrays;
     };
-    return ({ start, count, items, args, outer, arrays }) => {
-        if (arrays && arrays !== kept)
-            keep(arrays);
-        // An item without a value is its own number, so it is written out for the module.
-        const size = count * 8;
-        reserve(first + size * 2);
-        if (kernel.bindings.includes('item')) {
-            const input = new Float64Array(memory.buffer, first, count);
-            if (items)
-                input.set(items);
-            else
-                for (let index = 0; index < count; index++)
-                    input[index] = start + index;
-        }
-        try {
-            map(count, start, first, first + size, ...args, ...outer);
-        }
-        catch (error) {
-            if (error instanceof WebAssembly.RuntimeError) {
+    return {
+        memory, reserve, global,
+        /** Gives the place after the arrays. */
+        prepare(arrays) {
+            if (arrays && arrays !== kept)
+                keep(arrays);
+            return first;
+        },
+        /** Undefined when all went well. */
+        call(count, start, input, output, args, outer) {
+            try {
+                map(count, start, input, output, ...args, ...outer);
+                return undefined;
+            }
+            catch (error) {
+                if (!(error instanceof WebAssembly.RuntimeError))
+                    throw error;
                 const outside = global('outside').value === 1;
                 global('outside').value = 0;
                 return { fault: start + at.value, ...(outside ? { outside } : {}) };
             }
-            throw error;
         }
-        return { values: new Float64Array(memory.buffer, first + size, count).slice() };
     };
 }
 /** Whether a value is a number for sure, so that no check is needed. Input is checked before a task starts. */
 function alwaysNumber(value) {
-    if (['const', 'param', 'number', 'outer', 'checked', 'call', 'read', 'size'].includes(value.op))
+    if (['const', 'param', 'number', 'outer', 'checked', 'call', 'read', 'size', 'neighbor'].includes(value.op))
         return true;
     if (value.op === 'convert')
         return alwaysNumber(value.value) || isInteger(value.type);

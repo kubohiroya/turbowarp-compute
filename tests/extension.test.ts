@@ -12,6 +12,7 @@ import {japaneseLabels} from '../src/japanese-labels.js';
 import type {TaskCallbacks, TaskManager, TaskOutcome, TaskRequest} from '../src/manager.js';
 import type {ScratchApi} from '../src/runtime-api.js';
 import {bufferItem, item, sizeOf} from './array-programs.js';
+import {neighbor} from './grid-programs.js';
 import {arg, call, CALL_OPCODE, give, into, op, port, save, source, variable} from './helpers.js';
 
 const util = {target: {id: 'cat'}};
@@ -262,6 +263,36 @@ describe('starting a task', () => {
     expect([extension.bufferLength({BUFFER: 'out'}), item(0, 'later')]).toEqual([0, 8]);
     listeners.RUNTIME_DISPOSED!();
     expect(extension.bufferLength({BUFFER: 'later'})).toBe(0);
+  });
+
+  it('steps through a table, and keeps its shape', async () => {
+    const arrays = installArrays(runtime as never);
+    define(source({cell: 'number'}, 'shift'), give(neighbor(1, 0)));
+    define(source({cell: 'number'}, 'above'), give(op('gt', arg('cell'), 2)));
+    const table = JSON.stringify(arrays.adopt(new Uint8Array([1, 2, 3, 4]), {shape: [2, 2]}));
+    const args = {FUNCTION: 'shift', ITEMS: table as unknown, TIMES: '3', AROUND: 2, EDGE: 'wrap', ARGS: '{}', ENGINE: 'auto', BUFFER: 'out'};
+    const step = (changed: Partial<typeof args> = {}) => {
+      extension.startSteps({...args, THEN: 'show', ...changed}, util);
+      return extension.lastError();
+    };
+    expect(step()).toBe('');
+    expect(submitted[0]!.request).toMatchObject({grid: {rows: 2, columns: 2, times: 3}, kernel: {grid: {around: 2, edge: 'wrap'}}, input: {items: Float64Array.of(1, 2, 3, 4)}});
+    submitted[0]!.callbacks.onSettled({state: 'done', values: Float64Array.of(2, 1, 4, 3), stats: {totalMs: 1, workMs: 1}});
+    expect(calls[0]!.args).toEqual({result: 'out', error: '', task: 1});
+    expect(arrays.read(arrays.parse(extension.bufferArray({BUFFER: 'out'}, util))).shape).toEqual([2, 2]);
+    extension.promiseSteps({...args, ITEMS: extension.buffer({BUFFER: 'out'})}, util);
+    expect(submitted[1]!.request.input).toEqual({items: Float64Array.of(2, 1, 4, 3)});
+    submitted[1]!.callbacks.onSettled({state: 'done', values: Float64Array.of(1, 2, 3, 4), stats: {totalMs: 1, workMs: 1}});
+    expect(await adopted[0]).toBe('out');
+
+    expect(step({ITEMS: '[1,2]'})).toContain('must be a table');
+    expect(step({AROUND: 99})).toContain('0 to 15 cells far');
+    expect(step({FUNCTION: 'above'})).toContain('returns a boolean, which cannot be the cell of the next step');
+    extension.implement({FUNCTION: 'shift', LANGUAGE: 'wgsl', SOURCE: 'fn kernel(cell: f32) -> f32 { return cell; }'}, util);
+    expect(step({ENGINE: 'webgpu'})).toContain('works only with blocks');
+    start('shift', '[1]');
+    expect(extension.lastError()).toContain('only a function that steps through a table can do');
+    expect([submitted.length, extension.neighbor()]).toEqual([2, '']);
   });
 
   it('computes with arrays of other extensions, and gives them copies of its buffers', () => {

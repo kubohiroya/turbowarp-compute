@@ -1,4 +1,5 @@
 import type { ComputeErrorCode } from './errors.js';
+import type { GridSize, Progress } from './grid.js';
 import type { ReadArray } from './read-arrays.js';
 import type { AnyKernel, Range, RangeResult } from './kernel.js';
 export type EngineName = 'js' | 'wasm' | 'webgpu';
@@ -12,6 +13,8 @@ export interface RangeRequest {
         engine: EngineChoice;
     };
     range: Omit<Range, 'arrays'>;
+    /** For a kernel with `grid`. The range holds all of its cells then. */
+    grid?: GridSize;
     /** For a program that reads arrays. They come with the first range of the task and stay until `forget`. */
     task?: number;
     arrays?: readonly ReadArray[];
@@ -29,7 +32,7 @@ export type RangeResponse = (RangeResult | {
 /** Plain functions, so tests can use them without a Worker. */
 export declare function createComputeWorker(): {
     forget(task: number): void;
-    run({ id, prepare, range, task, arrays, limitMs }: RangeRequest): Promise<RangeResponse>;
+    run({ id, prepare, range, grid, task, arrays, limitMs }: RangeRequest, progress?: Progress): Promise<RangeResponse>;
 };
 export type ComputeWorker = ReturnType<typeof createComputeWorker>;
 export declare const exposeComputeWorker: () => void;

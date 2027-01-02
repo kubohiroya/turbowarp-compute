@@ -1,4 +1,5 @@
 import { ComputeError } from './errors.js';
+import type { GridSize } from './grid.js';
 import type { AnyKernel } from './kernel.js';
 import type { ReadArray } from './read-arrays.js';
 import type { EngineChoice, EngineName } from './worker.js';
@@ -15,6 +16,8 @@ export interface TaskRequest {
     outer?: readonly number[];
     /** The arrays that the kernel reads. Do not change them afterwards. */
     arrays?: readonly ReadArray[];
+    /** For a kernel with `grid`, whose items are the cells of this table. One Worker works out all of its steps. */
+    grid?: GridSize;
     engine: EngineChoice;
     /** Counted from when the first range starts. 0 is no limit. Default 30 seconds. */
     timeoutMs?: number;
@@ -60,8 +63,6 @@ export interface TaskManagerOptions {
     now?: () => number;
 }
 export declare const DEFAULT_TIMEOUT_MS = 30000;
-/** Work that a GPU has begun cannot be stopped. So a task begins with few items, and takes more while they are quick. */
-export declare const GPU_RANGE = 16384;
 /**
  * Shares the ranges of tasks out to a few Workers and puts the results back together. It runs on the main
  * thread, where it only keeps the books: a Worker that does not answer can always be ended from here.
@@ -87,6 +88,7 @@ export declare class TaskManager {
     private pump;
     private start;
     private run;
+    private report;
     private accept;
     private settle;
     private free;

@@ -16,6 +16,7 @@ const LOCAL = {
   set: 'lmsTempVars2_setThreadVariable', change: 'lmsTempVars2_changeThreadVariable', get: 'lmsTempVars2_getThreadVariable'
 } as const;
 const CONVERT = `${extensionConfig.id}_convertNumber`;
+const NEIGHBOR = `${extensionConfig.id}_neighbor`;
 const BITS = `${extensionConfig.id}_bitwise`;
 export const BIT_OPERATIONS = {AND: 'and', OR: 'or', XOR: 'xor', '<<': 'left', '>>': 'right'} as const;
 /** The types by their names in the blocks. `f64` is a number without a type that asks for its 64 bits. */
@@ -64,6 +65,8 @@ export interface Lowered {
   outer: readonly OuterVariable[];
   /** The arrays behind `read` and `size`, in that order. */
   arrays: readonly ArraySource[];
+  /** The first block that reads a cell around the own one, which only a grid has. */
+  neighbor?: {targetId: string; blockId: string};
 }
 
 interface Stack {
@@ -120,7 +123,7 @@ export function ruleOf(source: Pick<FunctionSource, 'parameters'>, name: string)
 export function lowerFunction(source: FunctionSource, project: Project): Lowered {
   const shared: Shared = {project, functions: [], known: new Map(), outer: [], arrays: [], double: false, count: 0};
   const body = new Lowering(source, shared).run();
-  return {program: {version: 2, ...body, functions: shared.functions, outer: shared.outer.length, ...(shared.double ? {double: true} : {})}, outer: shared.outer, arrays: shared.arrays};
+  return {program: {version: 2, ...body, functions: shared.functions, outer: shared.outer.length, ...(shared.double ? {double: true} : {})}, outer: shared.outer, arrays: shared.arrays, ...(shared.neighbor ? {neighbor: shared.neighbor} : {})};
 }
 
 /** What the function and those it calls have in common. */
@@ -131,6 +134,7 @@ interface Shared {
   readonly known: Map<string, number | 'converting'>;
   readonly outer: OuterVariable[];
   readonly arrays: ArraySource[];
+  neighbor?: {targetId: string; blockId: string};
   double: boolean;
   count: number;
 }
@@ -296,6 +300,9 @@ class Lowering {
       }
       case BUFFER.item: return {op: 'read', array: this.buffer(block), at: [into(number('INDEX'), 'num')]};
       case BUFFER.length: return {op: 'size', array: this.buffer(block), what: 'length'};
+      case NEIGHBOR:
+        this.shared.neighbor ??= {targetId: this.source.targetId, blockId: block.id};
+        return {op: 'neighbor', right: into(number('RIGHT'), 'num'), down: into(number('DOWN'), 'num')};
       case CONVERT: {
         const name = this.choice(block, 'TYPE', NUMBER_TYPES);
         if (name === 'f64') this.shared.double = true;

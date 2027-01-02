@@ -1,11 +1,17 @@
 import {
   isHandwritten, isInteger, typeOf, type ArrayKind, type Expression, type FunctionBody, type Handwritten, type MathFunction, type Statement, type ValueType
 } from './ir.js';
+import type {GridRule} from './grid.js';
 import {readWgsl, WGSL_TYPES} from './handwritten-wgsl.js';
-import type {AnyKernel} from './kernel.js';
+import type {AnyKernel, Kernel} from './kernel.js';
 import {compileError, signatureText} from './wat.js';
 
 export const WORKGROUP_SIZE = 64;
+
+/** A workgroup of a grid works out a tile: it is as wide as the group, and goes down row by row. */
+export const TILE_ROWS = 64;
+/** How many dispatches of one submission can each report a fault. */
+export const FAULT_SLOTS = 256;
 
 /** Around every function, also one written by hand, which may use any name that does not begin like these. */
 const FRAME = `
@@ -155,6 +161,94 @@ fn compute_main(@builtin(global_invocation_id) id: vec3<u32>) {
 `;
 }
 
+/**
+ * One step of a grid. Reading the cells around each one from the buffer would take (2r+1)² loads for it. Instead a group
+ * keeps the 2r+1 rows it needs in a ring buffer in its own, faster memory: going down by one row, it loads only the
+ * next one, over the row that no cell needs any more.
+ */
+export function compileGridWgsl({program, bindings, arrays = [], grid}: Kernel): string {
+  const {around, edge} = grid as GridRule;
+  const width = WORKGROUP_SIZE;
+  // A power of 2, so that the place of a row is found with a mask, also for rows above the table.
+  const ring = 2 ** Math.ceil(Math.log2(2 * around + 1));
+  const cellType = program.params[bindings.indexOf('item')]!.type;
+  const typedBits = (bits: string, type: ValueType) => (type === 'bool' ? `(${bits} != 0u)` : `bitcast<${wgslType(type)}>(${bits})`);
+  const passed = bindings.map((binding, index) => {
+    const {type} = program.params[index]!;
+    if (binding === 'index') return `${wgslType(type)}(cell)`;
+    return typedBits(binding === 'item' ? `compute_ring[y & ${ring - 1}][l + ${around}]` : `compute_args[${binding.arg}]`, type);
+  });
+  const argCount = bindings.filter((binding) => typeof binding === 'object').length;
+  // A whole number that 32 bits of a fraction do not hold would silently become another one.
+  const asNumber = isInteger(cellType) ? `let value = ${typedBits('bits', cellType)};
+  if (value > ${cellType === 'i32' ? '16777216 || value < -16777216' : '16777216u'}) { compute_stop(); }
+  return f32(value);` : cellType === 'bool' ? 'return f32(bits);' : 'return bitcast<f32>(bits);';
+  return `${HELPERS}${arrayHelpers(arrays, argCount + program.outer)}
+struct compute_Step { first: u32, slot: u32, rows: i32, columns: i32 }
+@group(0) @binding(0) var<uniform> compute_step: compute_Step;
+@group(0) @binding(1) var<storage, read> compute_args: array<u32>;
+@group(0) @binding(2) var<storage, read> compute_cells: array<u32>;
+@group(0) @binding(3) var<storage, read_write> compute_results: array<u32>;
+@group(0) @binding(4) var<storage, read_write> compute_fault: array<atomic<u32>, ${FAULT_SLOTS}>;
+@group(0) @binding(5) var<storage, read> compute_data: array<u32>;
+var<private> compute_failed: bool;
+var<private> compute_outside: bool;
+var<private> compute_y: i32;
+var<private> compute_l: i32;
+var<workgroup> compute_ring: array<array<u32, ${width + 2 * around}>, ${ring}>;
+fn compute_stop() { compute_failed = true; }
+fn compute_far(x: f32) -> bool { return (bitcast<u32>(x) & 0x7f800000u) == 0x7f800000u || abs(x) > ${around}f || floor(x) != x; }
+fn neighbor(right: f32, down: f32) -> f32 {
+  if (compute_far(right) || compute_far(down)) {
+    if (!compute_failed) { compute_outside = true; }
+    compute_stop();
+    return 0f;
+  }
+  let bits = compute_ring[(compute_y + i32(down)) & ${ring - 1}][compute_l + ${around} + i32(right)];
+  ${asNumber}
+}
+fn compute_load(y: i32, x: i32) -> u32 {
+  let rows = compute_step.rows;
+  let columns = compute_step.columns;
+  ${edge === 'wrap' ? 'return compute_cells[((y % rows + rows) % rows) * columns + (x % columns + columns) % columns];'
+    : 'if (y < 0 || y >= rows || x < 0 || x >= columns) { return 0u; }\n  return compute_cells[y * columns + x];'}
+}
+fn compute_fill(y: i32, left: i32, l: i32) {
+  compute_ring[y & ${ring - 1}][l] = compute_load(y, left + l);
+  if (l < ${2 * around}) { compute_ring[y & ${ring - 1}][l + ${width}] = compute_load(y, left + l + ${width}); }
+}
+${program.functions.map((body, index) => functionText(`f${index}`, body, argCount)).join('\n')}
+${functionText('kernel', program, argCount)}
+@compute @workgroup_size(${width})
+fn compute_main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) local: u32) {
+  let l = i32(local);
+  let rows = compute_step.rows;
+  let columns = compute_step.columns;
+  let across = (columns + ${width - 1}) / ${width};
+  let tile = i32(compute_step.first + group.x);
+  let x = tile % across * ${width} + l;
+  let left = tile % across * ${width} - ${around};
+  let top = tile / across * ${TILE_ROWS};
+  for (var y = top - ${around}; y < top + ${around}; y++) { compute_fill(y, left, l); }
+  for (var y = top; y < min(top + ${TILE_ROWS}, rows); y++) {
+    compute_fill(y + ${around}, left, l);
+    workgroupBarrier();
+    if (x < columns) {
+      let cell = y * columns + x;
+      compute_y = y;
+      compute_l = l;
+      let result = kernel(${passed.join(', ')});
+      let bits = ${program.result === 'bool' ? 'u32(result)' : 'bitcast<u32>(result)'};
+      compute_results[cell] = bits;${wgslType(program.result) === 'f32' ? '\n      if ((bits & 0x7f800000u) == 0x7f800000u) { compute_stop(); }' : ''}
+      // Later cells of this invocation have larger numbers, so the first one that failed is kept.
+      if (compute_failed) { atomicMin(&compute_fault[compute_step.slot], u32(cell) * 2u + select(1u, 0u, compute_outside)); }
+    }
+    workgroupBarrier();
+  }
+}
+`;
+}
+
 function writtenText({source, params, result}: Handwritten): string {
   const written = readWgsl(source);
   const found = signatureText(written.params, written.result);
@@ -186,6 +280,7 @@ function functionText(name: string, {params, locals, result, body}: FunctionBody
         const at = `place(${expression(first)}, rows${array}()) * columns${array}() + place(${expression(second)}, columns${array}())`;
         return `read${array}(${channel === undefined ? at : `(${at}) * 4u + ${channel}u`})`;
       }
+      case 'neighbor': return `neighbor(${expression(node.right)}, ${expression(node.down)})`;
       case 'number': return `${wgslType(typeOf(node))}(${expression(node.value)})`;
       case 'convert': return convert(node.value, node.type);
       case 'bits': return bits(node);

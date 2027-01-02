@@ -1,6 +1,6 @@
 {
   "name": "@kubohiroya/turbowarp-compute",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Run named functions on many numbers at once, converted from blocks to WebAssembly or WebGPU and shared out to Workers.",
   "author": {
     "name": "Hiroya Kubo",
@@ -81,7 +81,7 @@
     "samples:check": "turbowarp-extension-tools samples check",
     "pages:build": "turbowarp-extension-tools pages",
     "worker:check": "node scripts/worker.mjs --check",
-    "test:browser": "node tests/browser.mjs && node tests/arrays-browser.mjs"
+    "test:browser": "node tests/browser.mjs && node tests/arrays-browser.mjs && node tests/grid-browser.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

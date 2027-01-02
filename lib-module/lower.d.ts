@@ -41,6 +41,11 @@ export interface Lowered {
     outer: readonly OuterVariable[];
     /** The arrays behind `read` and `size`, in that order. */
     arrays: readonly ArraySource[];
+    /** The first block that reads a cell around the own one, which only a grid has. */
+    neighbor?: {
+        targetId: string;
+        blockId: string;
+    };
 }
 /** The arguments of a function in the order of its definition, as this extension can pass them. */
 export declare function parametersOf(source: Pick<FunctionSource, 'name' | 'parameters'>): Program['params'];

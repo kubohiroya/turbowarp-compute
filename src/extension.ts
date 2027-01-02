@@ -7,6 +7,7 @@ import {checkWgsl} from './engine-wgsl.js';
 import {CONVERSION_NOTES_PORT, noteText, readUses, type ConversionNote, type ConversionNotesPort} from './conversion-notes.js';
 import {ComputeError} from './errors.js';
 import {callFunction, CALL_BLOCKS_PORT, FUNCTION_CALLS_PORT, type FunctionCallsPort, type FunctionSource} from './function-port.js';
+import {checkNoNeighbor, checkStep, readGrid, wholeSteps, type GridChoice} from './grid-input.js';
 import {bindArguments, MAX_ITEMS, readCount, readGiven, readItems, type GivenItems} from './input.js';
 import type {Handwritten, Program, ValueType} from './ir.js';
 import {isJapanese, japaneseLabels, japaneseMenuTexts} from './japanese-labels.js';
@@ -41,9 +42,10 @@ interface StartArgs {FUNCTION: unknown; ARGS: unknown; ENGINE: unknown}
 interface Items {ITEMS: unknown}
 interface Count {COUNT: unknown}
 interface Into {BUFFER: unknown}
+interface Steps {TIMES: unknown; AROUND: unknown; EDGE: unknown}
 
 /** The buffer for the results, or for the numbers of the items for which the function is true. */
-interface Target {buffer: string; collect?: true}
+interface Target {buffer: string; collect?: true; grid?: GridChoice}
 
 /** A handwritten source, or why it cannot be used. */
 type Implementation = {source: string} | {error: ComputeError};
@@ -153,6 +155,24 @@ export class ComputeExtension implements TurboWarpExtension {
 
   public promiseCollect(args: StartArgs & Items & Into, util: BlockUtility): string {
     return this.startPromise(args, () => readGiven(args.ITEMS, this.buffers), util, {...this.target(args), collect: true});
+  }
+
+  public startSteps(args: StartArgs & Items & Into & Steps & {THEN: unknown}, util: BlockUtility): void {
+    this.startThenCall(args, () => readGiven(args.ITEMS, this.buffers), util, {...this.target(args), grid: this.gridOf(args)});
+  }
+
+  public promiseSteps(args: StartArgs & Items & Into & Steps, util: BlockUtility): string {
+    return this.startPromise(args, () => readGiven(args.ITEMS, this.buffers), util, {...this.target(args), grid: this.gridOf(args)});
+  }
+
+  /** Only a converted function has cells around its own. */
+  public neighbor(): string {
+    return '';
+  }
+
+  private gridOf({TIMES, AROUND, EDGE}: Steps): GridChoice {
+    const {Cast} = this.scratch;
+    return {times: Cast.toNumber(TIMES), around: Cast.toNumber(AROUND), edge: Cast.toString(EDGE)};
   }
 
   private target({BUFFER}: Into): Target {
@@ -369,7 +389,7 @@ export class ComputeExtension implements TurboWarpExtension {
     this.error = '';
     try {
       const given = input();
-      const {request, program, source} = this.request(args, given, targetId, into ? MAX_BUFFER : MAX_ITEMS, into?.collect);
+      const {request, program, source} = this.request(args, given, targetId, into ? MAX_BUFFER : MAX_ITEMS, into);
       task.handle = this.manager.submit(request, {
         onStarted: () => { task.state = 'running'; },
         onProgress: (done, total) => { task.progress = Math.floor((done / total) * 100); },
@@ -386,13 +406,21 @@ export class ComputeExtension implements TurboWarpExtension {
     }
   }
 
-  private request(args: StartArgs, given: GivenItems, targetId: string, max: number, collect?: true): {
+  private request(args: StartArgs, given: GivenItems, targetId: string, max: number, into?: Target): {
     request: TaskRequest; program: Program | Handwritten; source: FunctionSource;
   } {
     const engine = readEngine(this.scratch.Cast.toString(args.ENGINE));
-    const {source, program, outer: variables, arrays: sources} = this.programFor(args.FUNCTION, engine, targetId);
+    const {source, program: converted, outer: variables, arrays: sources, neighbor} = this.programFor(args.FUNCTION, engine, targetId);
+    const collect = into?.collect;
+    let program = converted;
+    const grid = into?.grid && readGrid(into.grid, shapeOf(given));
+    if (!grid) checkNoNeighbor(source, {neighbor});
     if (collect) checkCondition(source, program);
     const {bindings, args: values, itemRule} = bindArguments(source, program.params, args.ARGS, 'count' in given);
+    if (grid) {
+      checkStep(source, program, itemRule);
+      program = wholeSteps(program, itemRule);
+    }
     const outer = variables.map((variable) => this.read(variable));
     const input = readItems(given, itemRule, max);
     if (engine === 'webgpu') checkSinglePrecision(program, input, values, outer, bindings);
@@ -401,15 +429,15 @@ export class ComputeExtension implements TurboWarpExtension {
     const reading = arrays.length > 0;
     return {
       request: {
-        kernel: {program, bindings, ...(collect ? {collect} : {}), ...(reading ? {arrays: arrays.map(({kind}) => kind)} : {})}, input, args: values, outer,
-        ...(reading ? {arrays} : {}), engine, timeoutMs: this.timeoutMs
+        kernel: {program, bindings, ...(collect ? {collect} : {}), ...(grid ? {grid: grid.rule} : {}), ...(reading ? {arrays: arrays.map(({kind}) => kind)} : {})}, input, args: values, outer,
+        ...(reading ? {arrays} : {}), ...(grid ? {grid: grid.size} : {}), engine, timeoutMs: this.timeoutMs
       }, program, source
     };
   }
 
   /** What was written by hand for the engine comes before the blocks. */
   private programFor(name: unknown, engine: EngineChoice, targetId: string): {
-    source: FunctionSource; program: Program | Handwritten; outer: readonly OuterVariable[]; arrays: readonly ArraySource[];
+    source: FunctionSource; program: Program | Handwritten; outer: readonly OuterVariable[]; arrays: readonly ArraySource[]; neighbor?: Lowered['neighbor'];
   } {
     const source = this.sourceOf(name, targetId);
     const language = engine === 'webgpu' ? 'wgsl' : 'wat';
@@ -459,13 +487,14 @@ export class ComputeExtension implements TurboWarpExtension {
     const notes = new Map<string, ConversionNote>();
     if (!this.runtime || !this.port()) return [];
     const originals = this.runtime.targets.filter(({isOriginal}) => isOriginal !== false);
-    for (const {callee, targetId: from, collect} of readUses(originals, extensionConfig.id)) {
+    for (const {callee, targetId: from, collect, plain} of readUses(originals, extensionConfig.id)) {
       let source: FunctionSource | undefined;
       try {
         source = this.port()?.resolve(callee, from);
         if (!source) continue;
-        const {program} = this.convert(callee, from);
-        if (collect) checkCondition(source, program);
+        const lowered = this.convert(callee, from);
+        if (collect) checkCondition(source, lowered.program);
+        if (plain) checkNoNeighbor(source, lowered);
       } catch (error) {
         // A definition that Named Functions itself refuses is for that extension to report.
         if (!source || !(error instanceof ComputeError)) continue;

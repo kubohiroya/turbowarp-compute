@@ -8,7 +8,7 @@ export class EngineError extends Error {
         this.code = code;
     }
 }
-const NO_FAULT = 0xffffffff;
+export const NO_FAULT = 0xffffffff;
 const FAULT_SIZE = 4;
 let current;
 /** One device for the whole Worker, asked for again after it was lost. */
@@ -43,16 +43,21 @@ async function requestDevice() {
 }
 /** Runs a program on the GPU. Each range is one submission, and nothing is kept on the GPU in between. */
 export function createGpuEngine(kernel) {
-    const code = compileWgsl(kernel);
+    const attempt = withDevice(compileWgsl(kernel), isHandwritten(kernel.program) ? kernel.program.source.split('\n').length : 0);
+    return (range, limitMs) => {
+        const work = range.count === 0 ? Promise.resolve({ values: new Float64Array(0) }) : attempt((prepared) => run(prepared, kernel, range));
+        return limitMs === undefined ? work : within(limitMs, work);
+    };
+}
+/** Does work with the compiled code, and tells what went wrong in the words of this extension. */
+export function withDevice(code, ownLines = 0, steps = false) {
     let prepared;
-    const attempt = async (range) => {
-        if (range.count === 0)
-            return { values: new Float64Array(0) };
+    return async (work) => {
         const device = await acquireDevice();
         try {
             if (prepared?.device !== device)
-                prepared = await compile(device, code, isHandwritten(kernel.program) ? kernel.program.source.split('\n').length : 0);
-            return await run(prepared, kernel, range);
+                prepared = await compile(device, code, ownLines, steps);
+            return await work(prepared);
         }
         catch (error) {
             if (await isLost(device)) {
@@ -61,14 +66,13 @@ export function createGpuEngine(kernel) {
             throw error instanceof EngineError ? error : new EngineError('UNAVAILABLE', `WebGPU failed: ${messageOf(error)}`);
         }
     };
-    return (range, limitMs) => (limitMs === undefined ? attempt(range) : within(limitMs, attempt(range)));
 }
 /** An error in the first lines, which are handwritten, is reported with its line. */
-async function compile(device, code, ownLines) {
+export async function compile(device, code, ownLines, steps = false) {
     // Written out, as the layout made from the code would leave out what a function does not read.
     const layout = device.createBindGroupLayout({
         entries: ['uniform', 'read-only-storage', 'read-only-storage', 'storage', 'storage', 'read-only-storage']
-            .map((type, binding) => ({ binding, visibility: GPUShaderStage.COMPUTE, buffer: { type } }))
+            .map((type, binding) => ({ binding, visibility: GPUShaderStage.COMPUTE, buffer: { type, ...(steps && binding === 0 ? { hasDynamicOffset: true } : {}) } }))
     });
     const module = device.createShaderModule({ code });
     try {
@@ -87,7 +91,7 @@ async function compile(device, code, ownLines) {
  * While the GPU works, the Worker only waits, so it can keep the time itself. Giving the device up frees what
  * the task holds. Whether work that the GPU has begun ends early as well is up to the browser.
  */
-async function within(limitMs, work) {
+export async function within(limitMs, work) {
     const used = current;
     let timer;
     const late = new Promise((_, reject) => {
@@ -110,7 +114,7 @@ export function releaseArrays(arrays) {
     uploads.get(arrays)?.buffer.destroy();
     uploads.delete(arrays);
 }
-function upload(device, arrays) {
+export function upload(device, arrays) {
     const found = uploads.get(arrays);
     if (found?.device === device)
         return found.buffer;
@@ -130,7 +134,7 @@ function upload(device, arrays) {
     return buffer;
 }
 /** Where each array starts, and its sizes, as `engine-wgsl.ts` reads them after the arguments. */
-function places(arrays) {
+export function places(arrays) {
     const { addresses } = layOut(arrays, gpuWords);
     return arrays.flatMap(({ numbers, rows, columns }, index) => [addresses[index], numbers.length, rows, columns]);
 }
@@ -190,7 +194,7 @@ async function run({ device, layout, pipeline }, kernel, { start, count, items, 
     }
 }
 /** Every number travels as 32 bits, so that integers and fractions can share a buffer. */
-const VIEWS = { num: Float32Array, f32: Float32Array, i32: Int32Array, u32: Uint32Array, bool: Uint32Array };
+export const VIEWS = { num: Float32Array, f32: Float32Array, i32: Int32Array, u32: Uint32Array, bool: Uint32Array };
 function numbersFrom(start, count) {
     const numbers = new Float64Array(count);
     for (let index = 0; index < count; index++)
@@ -198,12 +202,12 @@ function numbersFrom(start, count) {
     return numbers;
 }
 /** The same as `toBits` for numbers of one type, which the browser converts all at once. */
-function columnBits(values, type) {
+export function columnBits(values, type) {
     const bits = new Uint32Array(values.length);
     new VIEWS[type](bits.buffer).set(values);
     return bits;
 }
-function toBits(values, typeAt) {
+export function toBits(values, typeAt) {
     const bits = new Uint32Array(values.length);
     const views = { num: new Float32Array(bits.buffer), i32: new Int32Array(bits.buffer), u32: bits };
     for (let index = 0; index < values.length; index++) {

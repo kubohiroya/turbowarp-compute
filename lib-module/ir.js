@@ -20,7 +20,8 @@ export function typeOf(expression) {
         case 'not': return 'bool';
         case 'outer':
         case 'read':
-        case 'size': return 'num';
+        case 'size':
+        case 'neighbor': return 'num';
         case 'checked': return typeOf(expression.value);
         default: return expression.type ?? 'num';
     }

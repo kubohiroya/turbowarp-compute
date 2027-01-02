@@ -1,20 +1,42 @@
+import { paddedLength, stepThrough } from './grid.js';
 import { isInteger } from './ir.js';
 import { bitOperation, fit, scratchMath, scratchMod } from './scratch-math.js';
 /**
  * Runs a program as nested functions. It is the reference for the other engines, and needs no code
  * generation, so it also works on a page that forbids `eval` and WebAssembly.
  */
-export function createJsEngine({ program, bindings }) {
-    const scope = { outer: [], functions: [], arrays: [] };
+export function createJsEngine(kernel) {
+    return prepare(kernel).run;
+}
+export function createJsGridEngine(kernel) {
+    const { run, scope } = prepare(kernel);
+    const rule = kernel.grid;
+    return (task, progress) => {
+        const { columns, args, outer, arrays } = task;
+        const tables = [0, 1].map(() => new Float64Array(paddedLength(task, rule)));
+        return stepThrough(task, rule, tables, progress, (row, place, from) => {
+            scope.cells = { numbers: tables[from], first: place, stride: columns + 2 * rule.around, around: rule.around };
+            const result = run({ start: row * columns, count: columns, items: tables[from].subarray(place, place + columns), args, outer, ...(arrays ? { arrays } : {}) });
+            if ('fault' in result)
+                return result;
+            if ('values' in result)
+                tables[1 - from].set(result.values, place);
+            return undefined;
+        });
+    };
+}
+function prepare({ program, bindings }) {
+    const scope = { outer: [], functions: [], arrays: [], at: 0 };
     for (const called of program.functions)
         scope.functions.push(compileFunction(called, scope));
     const main = compileFunction(program, scope);
     const values = [];
-    return ({ start, count, items, args, outer, arrays = [] }) => {
+    const run = ({ start, count, items, args, outer, arrays = [] }) => {
         const results = new Float64Array(count);
         scope.outer = outer;
         scope.arrays = arrays;
         for (let at = 0; at < count; at++) {
+            scope.at = at;
             bindings.forEach((binding, index) => {
                 values[index] = binding === 'index' ? start + at
                     : binding === 'item' ? (items ? items[at] : start + at) : args[binding.arg];
@@ -32,6 +54,7 @@ export function createJsEngine({ program, bindings }) {
         }
         return { values: results };
     };
+    return { run, scope };
 }
 const FAULT = Symbol('A number that cannot be used');
 const OUTSIDE = Symbol('A place that an array does not have');
@@ -158,6 +181,18 @@ function compileExpression(expression, firstLocal, scope) {
                 const { numbers, rows, columns } = scope.arrays[array];
                 const at = place(first(values), rows) * columns + place(second(values), columns);
                 return numbers[channel === undefined ? at : at * 4 + channel];
+            };
+        }
+        case 'neighbor': {
+            const right = compile(expression.right), down = compile(expression.down);
+            const offset = (value, around) => {
+                if (!(Number.isInteger(value) && Math.abs(value) <= around))
+                    throw OUTSIDE;
+                return value;
+            };
+            return (values) => {
+                const { numbers, first, stride, around } = scope.cells;
+                return numbers[first + scope.at + offset(down(values), around) * stride + offset(right(values), around)];
             };
         }
         case 'checked': {

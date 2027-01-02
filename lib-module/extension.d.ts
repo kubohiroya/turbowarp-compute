@@ -14,6 +14,11 @@ interface Count {
 interface Into {
     BUFFER: unknown;
 }
+interface Steps {
+    TIMES: unknown;
+    AROUND: unknown;
+    EDGE: unknown;
+}
 export declare class ComputeExtension implements TurboWarpExtension {
     private readonly scratch;
     private readonly runtime;
@@ -43,6 +48,13 @@ export declare class ComputeExtension implements TurboWarpExtension {
     promiseCount(args: StartArgs & Count, util: BlockUtility): string;
     promiseInto(args: StartArgs & Items & Into, util: BlockUtility): string;
     promiseCollect(args: StartArgs & Items & Into, util: BlockUtility): string;
+    startSteps(args: StartArgs & Items & Into & Steps & {
+        THEN: unknown;
+    }, util: BlockUtility): void;
+    promiseSteps(args: StartArgs & Items & Into & Steps, util: BlockUtility): string;
+    /** Only a converted function has cells around its own. */
+    neighbor(): string;
+    private gridOf;
     private target;
     private itemsOf;
     private countOf;

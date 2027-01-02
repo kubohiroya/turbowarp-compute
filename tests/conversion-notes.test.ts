@@ -39,6 +39,7 @@ describe('the functions that need their blocks', () => {
 });
 
 describe('the notes', () => {
+  const around: Node = {opcode: `${ID}_neighbor`, inputs: {RIGHT: 1, DOWN: 0}};
   let functions: Record<string, FunctionSource>;
   let targets: {id: string; isOriginal?: boolean; blocks: {_blocks: SavedBlocks}}[];
   const define = (made: FunctionSource, targetId: string, ...nodes: Node[]) => {
@@ -58,6 +59,16 @@ describe('the notes', () => {
     return ((runtime as unknown as Record<symbol, ConversionNotesPort>)[CONVERSION_NOTES_PORT])!.notes(targetId, locale);
   };
   beforeEach(() => { functions = {}; targets = []; });
+
+  it('mark a cell around the own one where there is no table', () => {
+    define(source({x: 'number'}, 'f'), 'stepped', give(around));
+    targets.push({id: 'main', blocks: {_blocks: script(start('f', 'auto', 'startSteps'))}});
+    expect(notes('stepped')).toEqual([]);
+    targets.push({id: 'other', blocks: {_blocks: script(start('f'))}});
+    const [note] = notes('stepped', 'ja');
+    expect(targets[0]!.blocks._blocks[note!.blockId]!.opcode).toBe(around.opcode);
+    expect(note!.message).toBe('関数 f を計算用に変換できません：「まわりのマス」を読めるのは、表のマスを進める関数だけです');
+  });
 
   it('are at the block in the way, in the sprite it is in', () => {
     define(source({x: 'number'}, 'inner'), 'stage', give({opcode: 'operator_random'}));
