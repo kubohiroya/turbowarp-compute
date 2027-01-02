@@ -1,3 +1,4 @@
+import { catchesErrors } from '@kubohiroya/turbowarp-runtime-adapter/ports';
 import { installArrays } from '@kubohiroya/turbowarp-arrays/port';
 import { extensionConfig } from './config.js';
 import definitions from './block-definitions.json' with { type: 'json' };
@@ -174,7 +175,7 @@ export class ComputeExtension {
         }
     }
     implement({ FUNCTION, LANGUAGE, SOURCE }, util) {
-        this.attempt(() => {
+        this.attempt(util, () => {
             const language = this.scratch.Cast.toString(LANGUAGE);
             if (language !== 'wat' && language !== 'wgsl')
                 throw new ComputeError('INVALID_INPUT', `There is no language ${language}.`);
@@ -226,21 +227,21 @@ export class ComputeExtension {
         catch (error) {
             for (const handle of handles)
                 handle.cancel();
-            this.error = describe(error);
+            this.failed(util, error);
             return JSON.stringify({ error: this.error });
         }
     }
     /** For the tasks that start from now on. */
-    setTimeLimit({ SECONDS }) {
-        this.attempt(() => {
+    setTimeLimit({ SECONDS }, util) {
+        this.attempt(util, () => {
             const seconds = this.scratch.Cast.toNumber(SECONDS);
             if (seconds < 0)
                 throw new ComputeError('INVALID_INPUT', 'The time limit must be 0 or more seconds.');
             this.timeoutMs = seconds * 1000;
         });
     }
-    setBuffer({ BUFFER, NUMBERS, TYPE }) {
-        this.attempt(() => {
+    setBuffer({ BUFFER, NUMBERS, TYPE }, util) {
+        this.attempt(util, () => {
             const type = NUMBER_TYPES[this.scratch.Cast.toString(TYPE)] ?? 'num';
             const given = this.itemsOf({ ITEMS: NUMBERS });
             const input = readItems(given, { rule: 'number', type }, MAX_BUFFER);
@@ -254,7 +255,7 @@ export class ComputeExtension {
     /** For the blocks of TurboWarp-Arrays and the tasks of TurboWarp-Parallel. */
     bufferArray({ BUFFER }, util) {
         let array = '';
-        this.attempt(() => { array = JSON.stringify(this.buffers.toArray(this.scratch.Cast.toString(BUFFER), util.target.id)); });
+        this.attempt(util, () => { array = JSON.stringify(this.buffers.toArray(this.scratch.Cast.toString(BUFFER), util.target.id)); });
         return array;
     }
     bufferItem({ BUFFER, INDEX }) {
@@ -263,20 +264,26 @@ export class ComputeExtension {
     bufferLength({ BUFFER }) {
         return this.buffers.length(this.scratch.Cast.toString(BUFFER));
     }
-    replaceItem({ BUFFER, INDEX, VALUE }) {
-        this.attempt(() => this.buffers.replace(this.scratch.Cast.toString(BUFFER), this.scratch.Cast.toNumber(INDEX), this.scratch.Cast.toNumber(VALUE)));
+    replaceItem({ BUFFER, INDEX, VALUE }, util) {
+        this.attempt(util, () => this.buffers.replace(this.scratch.Cast.toString(BUFFER), this.scratch.Cast.toNumber(INDEX), this.scratch.Cast.toNumber(VALUE)));
     }
     deleteBuffer({ BUFFER }) {
         this.buffers.delete(this.scratch.Cast.toString(BUFFER));
     }
-    attempt(work) {
+    attempt(util, work) {
         this.error = '';
         try {
             work();
         }
         catch (error) {
-            this.error = describe(error);
+            this.failed(util, error);
         }
+    }
+    /** In the `try` of Named Functions the error goes there, and is not kept here. */
+    failed(util, error) {
+        if (catchesErrors(this.runtime, util?.thread))
+            throw error;
+        this.error = describe(error);
     }
     convertNumber({ VALUE, TYPE }) {
         return this.into(VALUE, TYPE);
@@ -305,7 +312,7 @@ export class ComputeExtension {
     startPromise(args, input, util, into) {
         const port = this.port();
         if (!port) {
-            this.error = describe(noPort());
+            this.failed(util, noPort());
             return '';
         }
         return JSON.stringify(port.adopt(new Promise((resolve, reject) => {

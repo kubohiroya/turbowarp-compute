@@ -14,7 +14,16 @@ var extension_config_default = {
 // src/config.ts
 var extensionConfig = Object.freeze(extension_config_default);
 
-// node_modules/.pnpm/@kubohiroya+turbowarp-arrays@0.1.0/node_modules/@kubohiroya/turbowarp-arrays/lib-module/errors.js
+// node_modules/.pnpm/@kubohiroya+turbowarp-runtime-adapter@0.8.4/node_modules/@kubohiroya/turbowarp-runtime-adapter/dist/ports.js
+var SYMBOLS_PORT = Symbol.for("@kubohiroya/turbowarp-named-values/symbols/v1");
+var FUNCTION_CALLS_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/function-calls/v1");
+var ERRORS_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/errors/v1");
+function catchesErrors(runtime, thread) {
+  const port = runtime && Reflect.get(runtime, ERRORS_PORT);
+  return thread !== void 0 && port?.catches?.(thread) === true;
+}
+
+// node_modules/.pnpm/@kubohiroya+turbowarp-arrays@0.1.2/node_modules/@kubohiroya/turbowarp-arrays/lib-module/errors.js
 var ArrayError = class extends Error {
   constructor(code, message) {
     super(message);
@@ -23,7 +32,7 @@ var ArrayError = class extends Error {
   }
 };
 
-// node_modules/.pnpm/@kubohiroya+turbowarp-arrays@0.1.0/node_modules/@kubohiroya/turbowarp-arrays/lib-module/types.js
+// node_modules/.pnpm/@kubohiroya+turbowarp-arrays@0.1.2/node_modules/@kubohiroya/turbowarp-arrays/lib-module/types.js
 var KINDS = {
   f64: Float64Array,
   f32: Float32Array,
@@ -51,7 +60,7 @@ function checkShape(shape, length) {
   return Object.freeze([...shape]);
 }
 
-// node_modules/.pnpm/@kubohiroya+turbowarp-arrays@0.1.0/node_modules/@kubohiroya/turbowarp-arrays/lib-module/table.js
+// node_modules/.pnpm/@kubohiroya+turbowarp-arrays@0.1.2/node_modules/@kubohiroya/turbowarp-arrays/lib-module/table.js
 var MAX_BYTES = 256 * 1024 * 1024;
 var MAX_ARRAYS = 4096;
 var MAX_REMEMBERED = 256;
@@ -207,7 +216,7 @@ function measured(given, shape) {
   return { array, shape, type: kindOf(array), length: array.length, byteLength: array.byteLength };
 }
 
-// node_modules/.pnpm/@kubohiroya+turbowarp-arrays@0.1.0/node_modules/@kubohiroya/turbowarp-arrays/lib-module/port.js
+// node_modules/.pnpm/@kubohiroya+turbowarp-arrays@0.1.2/node_modules/@kubohiroya/turbowarp-arrays/lib-module/port.js
 var ARRAYS_PORT = Symbol.for("@kubohiroya/turbowarp-arrays/arrays/v1");
 function installArrays(runtime) {
   const existing = Reflect.get(runtime, ARRAYS_PORT);
@@ -1002,7 +1011,7 @@ var block_definitions_default = {
       opcode: "lastError",
       blockType: "REPORTER",
       text: "last compute error",
-      description: "Reports why the last start or conversion check failed, or empty text.",
+      description: "Reports why the last start or conversion check failed, or empty text. In `try` of Named Functions, a block that fails goes to `if it fails` instead.",
       arguments: {}
     }
   ],
@@ -2423,7 +2432,7 @@ function noteText(callee, error, locale) {
 }
 
 // src/function-port.ts
-var FUNCTION_CALLS_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/function-calls/v1");
+var FUNCTION_CALLS_PORT2 = Symbol.for("@kubohiroya/turbowarp-named-functions/function-calls/v1");
 var CALL_BLOCKS_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/call-blocks/v1");
 async function callFunction(port, callee, args, targetId) {
   try {
@@ -4019,7 +4028,7 @@ var ComputeExtension = class {
     }
   }
   implement({ FUNCTION, LANGUAGE, SOURCE }, util) {
-    this.attempt(() => {
+    this.attempt(util, () => {
       const language = this.scratch.Cast.toString(LANGUAGE);
       if (language !== "wat" && language !== "wgsl") throw new ComputeError("INVALID_INPUT", `There is no language ${language}.`);
       const source = this.sourceOf(FUNCTION, util.target.id);
@@ -4059,20 +4068,20 @@ var ComputeExtension = class {
       return JSON.stringify({ item, blocks: shown(blocks[item]), engine: shown(found[item]) });
     } catch (error) {
       for (const handle of handles) handle.cancel();
-      this.error = describe(error);
+      this.failed(util, error);
       return JSON.stringify({ error: this.error });
     }
   }
   /** For the tasks that start from now on. */
-  setTimeLimit({ SECONDS }) {
-    this.attempt(() => {
+  setTimeLimit({ SECONDS }, util) {
+    this.attempt(util, () => {
       const seconds = this.scratch.Cast.toNumber(SECONDS);
       if (seconds < 0) throw new ComputeError("INVALID_INPUT", "The time limit must be 0 or more seconds.");
       this.timeoutMs = seconds * 1e3;
     });
   }
-  setBuffer({ BUFFER: BUFFER2, NUMBERS, TYPE }) {
-    this.attempt(() => {
+  setBuffer({ BUFFER: BUFFER2, NUMBERS, TYPE }, util) {
+    this.attempt(util, () => {
       const type = NUMBER_TYPES[this.scratch.Cast.toString(TYPE)] ?? "num";
       const given = this.itemsOf({ ITEMS: NUMBERS });
       const input = readItems(given, { rule: "number", type }, MAX_BUFFER);
@@ -4085,7 +4094,7 @@ var ComputeExtension = class {
   /** For the blocks of TurboWarp-Arrays and the tasks of TurboWarp-Parallel. */
   bufferArray({ BUFFER: BUFFER2 }, util) {
     let array = "";
-    this.attempt(() => {
+    this.attempt(util, () => {
       array = JSON.stringify(this.buffers.toArray(this.scratch.Cast.toString(BUFFER2), util.target.id));
     });
     return array;
@@ -4096,8 +4105,8 @@ var ComputeExtension = class {
   bufferLength({ BUFFER: BUFFER2 }) {
     return this.buffers.length(this.scratch.Cast.toString(BUFFER2));
   }
-  replaceItem({ BUFFER: BUFFER2, INDEX, VALUE }) {
-    this.attempt(() => this.buffers.replace(
+  replaceItem({ BUFFER: BUFFER2, INDEX, VALUE }, util) {
+    this.attempt(util, () => this.buffers.replace(
       this.scratch.Cast.toString(BUFFER2),
       this.scratch.Cast.toNumber(INDEX),
       this.scratch.Cast.toNumber(VALUE)
@@ -4106,13 +4115,18 @@ var ComputeExtension = class {
   deleteBuffer({ BUFFER: BUFFER2 }) {
     this.buffers.delete(this.scratch.Cast.toString(BUFFER2));
   }
-  attempt(work) {
+  attempt(util, work) {
     this.error = "";
     try {
       work();
     } catch (error) {
-      this.error = describe(error);
+      this.failed(util, error);
     }
+  }
+  /** In the `try` of Named Functions the error goes there, and is not kept here. */
+  failed(util, error) {
+    if (catchesErrors(this.runtime, util?.thread)) throw error;
+    this.error = describe(error);
   }
   convertNumber({ VALUE, TYPE }) {
     return this.into(VALUE, TYPE);
@@ -4140,7 +4154,7 @@ var ComputeExtension = class {
   startPromise(args, input, util, into2) {
     const port = this.port();
     if (!port) {
-      this.error = describe(noPort());
+      this.failed(util, noPort());
       return "";
     }
     return JSON.stringify(port.adopt(new Promise((resolve, reject) => {
@@ -4367,7 +4381,7 @@ var ComputeExtension = class {
     });
   }
   port() {
-    return this.runtime?.[FUNCTION_CALLS_PORT];
+    return this.runtime?.[FUNCTION_CALLS_PORT2];
   }
   forgetOldTasks() {
     for (const task of this.tasks.values()) {

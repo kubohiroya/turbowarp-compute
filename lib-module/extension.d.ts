@@ -98,11 +98,11 @@ export declare class ComputeExtension implements TurboWarpExtension {
     /** For the tasks that start from now on. */
     setTimeLimit({ SECONDS }: {
         SECONDS: unknown;
-    }): void;
+    }, util?: BlockUtility): void;
     setBuffer({ BUFFER, NUMBERS, TYPE }: Into & {
         NUMBERS: unknown;
         TYPE: unknown;
-    }): void;
+    }, util?: BlockUtility): void;
     buffer({ BUFFER }: Into): string;
     /** For the blocks of TurboWarp-Arrays and the tasks of TurboWarp-Parallel. */
     bufferArray({ BUFFER }: Into, util: BlockUtility): string;
@@ -113,9 +113,11 @@ export declare class ComputeExtension implements TurboWarpExtension {
     replaceItem({ BUFFER, INDEX, VALUE }: Into & {
         INDEX: unknown;
         VALUE: unknown;
-    }): void;
+    }, util?: BlockUtility): void;
     deleteBuffer({ BUFFER }: Into): void;
     private attempt;
+    /** In the `try` of Named Functions the error goes there, and is not kept here. */
+    private failed;
     convertNumber({ VALUE, TYPE }: {
         VALUE: unknown;
         TYPE: unknown;

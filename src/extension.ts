@@ -1,3 +1,4 @@
+import {catchesErrors} from '@kubohiroya/turbowarp-runtime-adapter/ports';
 import {installArrays, type Shape} from '@kubohiroya/turbowarp-arrays/port';
 import {extensionConfig} from './config.js';
 import definitions from './block-definitions.json' with {type: 'json'};
@@ -258,7 +259,7 @@ export class ComputeExtension implements TurboWarpExtension {
   }
 
   public implement({FUNCTION, LANGUAGE, SOURCE}: {FUNCTION: unknown; LANGUAGE: unknown; SOURCE: unknown}, util: BlockUtility): void {
-    this.attempt(() => {
+    this.attempt(util, () => {
       const language = this.scratch.Cast.toString(LANGUAGE);
       if (language !== 'wat' && language !== 'wgsl') throw new ComputeError('INVALID_INPUT', `There is no language ${language}.`);
       const source = this.sourceOf(FUNCTION, util.target.id);
@@ -300,22 +301,22 @@ export class ComputeExtension implements TurboWarpExtension {
       return JSON.stringify({item, blocks: shown(blocks[item]!), engine: shown(found[item]!)});
     } catch (error) {
       for (const handle of handles) handle.cancel();
-      this.error = describe(error);
+      this.failed(util, error);
       return JSON.stringify({error: this.error});
     }
   }
 
   /** For the tasks that start from now on. */
-  public setTimeLimit({SECONDS}: {SECONDS: unknown}): void {
-    this.attempt(() => {
+  public setTimeLimit({SECONDS}: {SECONDS: unknown}, util?: BlockUtility): void {
+    this.attempt(util, () => {
       const seconds = this.scratch.Cast.toNumber(SECONDS);
       if (seconds < 0) throw new ComputeError('INVALID_INPUT', 'The time limit must be 0 or more seconds.');
       this.timeoutMs = seconds * 1000;
     });
   }
 
-  public setBuffer({BUFFER, NUMBERS, TYPE}: Into & {NUMBERS: unknown; TYPE: unknown}): void {
-    this.attempt(() => {
+  public setBuffer({BUFFER, NUMBERS, TYPE}: Into & {NUMBERS: unknown; TYPE: unknown}, util?: BlockUtility): void {
+    this.attempt(util, () => {
       const type = NUMBER_TYPES[this.scratch.Cast.toString(TYPE) as keyof typeof NUMBER_TYPES] ?? 'num';
       const given = this.itemsOf({ITEMS: NUMBERS});
       const input = readItems(given, {rule: 'number', type}, MAX_BUFFER);
@@ -330,7 +331,7 @@ export class ComputeExtension implements TurboWarpExtension {
   /** For the blocks of TurboWarp-Arrays and the tasks of TurboWarp-Parallel. */
   public bufferArray({BUFFER}: Into, util: BlockUtility): string {
     let array = '';
-    this.attempt(() => { array = JSON.stringify(this.buffers.toArray(this.scratch.Cast.toString(BUFFER), util.target.id)); });
+    this.attempt(util, () => { array = JSON.stringify(this.buffers.toArray(this.scratch.Cast.toString(BUFFER), util.target.id)); });
     return array;
   }
 
@@ -342,8 +343,8 @@ export class ComputeExtension implements TurboWarpExtension {
     return this.buffers.length(this.scratch.Cast.toString(BUFFER));
   }
 
-  public replaceItem({BUFFER, INDEX, VALUE}: Into & {INDEX: unknown; VALUE: unknown}): void {
-    this.attempt(() => this.buffers.replace(
+  public replaceItem({BUFFER, INDEX, VALUE}: Into & {INDEX: unknown; VALUE: unknown}, util?: BlockUtility): void {
+    this.attempt(util, () => this.buffers.replace(
       this.scratch.Cast.toString(BUFFER), this.scratch.Cast.toNumber(INDEX), this.scratch.Cast.toNumber(VALUE)
     ));
   }
@@ -352,13 +353,19 @@ export class ComputeExtension implements TurboWarpExtension {
     this.buffers.delete(this.scratch.Cast.toString(BUFFER));
   }
 
-  private attempt(work: () => void): void {
+  private attempt(util: BlockUtility | undefined, work: () => void): void {
     this.error = '';
     try {
       work();
     } catch (error) {
-      this.error = describe(error);
+      this.failed(util, error);
     }
+  }
+
+  /** In the `try` of Named Functions the error goes there, and is not kept here. */
+  private failed(util: BlockUtility | undefined, error: unknown): void {
+    if (catchesErrors(this.runtime, util?.thread)) throw error;
+    this.error = describe(error);
   }
 
   public convertNumber({VALUE, TYPE}: {VALUE: unknown; TYPE: unknown}): number {
@@ -396,7 +403,7 @@ export class ComputeExtension implements TurboWarpExtension {
   ): string {
     const port = this.port();
     if (!port) {
-      this.error = describe(noPort());
+      this.failed(util, noPort());
       return '';
     }
     return JSON.stringify(port.adopt(new Promise((resolve, reject) => {
