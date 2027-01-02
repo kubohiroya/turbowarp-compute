@@ -12,6 +12,8 @@
 
 [まわりの画素を読んで写真をぼかす](https://kubohiroya.github.io/turbowarp-plus-editor/editor.html?lang=ja&project_url=https%3A%2F%2Fkubohiroya.github.io%2Fturbowarp-compute%2Fsamples%2Fphoto-blur.sb3)
 
+[ライフゲームで、表のマスを全部いっしょに進める](https://kubohiroya.github.io/turbowarp-plus-editor/editor.html?lang=ja&project_url=https%3A%2F%2Fkubohiroya.github.io%2Fturbowarp-compute%2Fsamples%2Flife.sb3) · [SB3をダウンロード](https://kubohiroya.github.io/turbowarp-compute/samples/life.sb3)：緑の旗で43,200マスをでたらめに置き、世代を進め続けます。スライダー `steps` は、絵を1回描くまでに進める世代の数です。
+
 ## できること
 
 1. [TurboWarp-Named-Functions](https://github.com/kubohiroya/turbowarp-named-functions)で、数値か真偽値を受け取って1つ返す関数を定義します。

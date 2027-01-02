@@ -12,6 +12,8 @@ Run a function made of blocks on thousands of numbers at once. The blocks are co
 
 [Blur a photo, reading the pixels around each one](https://kubohiroya.github.io/turbowarp-plus-editor/editor.html?lang=en&project_url=https%3A%2F%2Fkubohiroya.github.io%2Fturbowarp-compute%2Fsamples%2Fphoto-blur.sb3)
 
+[Step all cells of the Game of Life together](https://kubohiroya.github.io/turbowarp-plus-editor/editor.html?lang=en&project_url=https%3A%2F%2Fkubohiroya.github.io%2Fturbowarp-compute%2Fsamples%2Flife.sb3) · [Download the SB3](https://kubohiroya.github.io/turbowarp-compute/samples/life.sb3): the green flag scatters 43,200 cells at random and keeps stepping them. The slider `steps` says how many generations to step for each picture.
+
 ## What it does
 
 1. Define a function with [TurboWarp-Named-Functions](https://github.com/kubohiroya/turbowarp-named-functions) that takes numbers or booleans and returns one.
