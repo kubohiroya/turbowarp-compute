@@ -155,7 +155,7 @@ fn compute_main(@builtin(global_invocation_id) id: vec3<u32>) {
  * next one, over the row that no cell needs any more.
  */
 export function compileGridWgsl({ program, bindings, arrays = [], grid }) {
-    const { around, edge } = grid;
+    const { around, edge, back } = grid;
     const width = WORKGROUP_SIZE;
     // A power of 2, so that the place of a row is found with a mask, also for rows above the table.
     const ring = 2 ** Math.ceil(Math.log2(2 * around + 1));
@@ -172,19 +172,25 @@ export function compileGridWgsl({ program, bindings, arrays = [], grid }) {
     const asNumber = isInteger(cellType) ? `let value = ${typedBits('bits', cellType)};
   if (value > ${cellType === 'i32' ? '16777216 || value < -16777216' : '16777216u'}) { compute_stop(); }
   return f32(value);` : cellType === 'bool' ? 'return f32(bits);' : 'return bitcast<f32>(bits);';
+    const before = back === 1 ? `compute_ring[y & ${ring - 1}][l + ${around}]` : 'compute_results[cell]';
+    const isFraction = wgslType(program.result) === 'f32';
+    const apart = (now, then) => (isFraction ? `abs(${now} - ${then}) > bitcast<f32>(compute_step.within)`
+        // Whole numbers keep all of their bits: the smaller one taken from the larger one fits, whatever their signs.
+        : `bitcast<u32>(max(${now}, ${then})) - bitcast<u32>(min(${now}, ${then})) > compute_step.within`);
+    const asCell = (bits) => (program.result === 'bool' ? bits : `bitcast<${wgslType(program.result)}>(${bits})`);
     return `${HELPERS}${arrayHelpers(arrays, argCount + program.outer)}
-struct compute_Step { first: u32, slot: u32, rows: i32, columns: i32 }
+struct compute_Step { first: u32, slot: u32, rows: i32, columns: i32${back ? ', number: u32, within: u32' : ''} }
 @group(0) @binding(0) var<uniform> compute_step: compute_Step;
 @group(0) @binding(1) var<storage, read> compute_args: array<u32>;
 @group(0) @binding(2) var<storage, read> compute_cells: array<u32>;
 @group(0) @binding(3) var<storage, read_write> compute_results: array<u32>;
-@group(0) @binding(4) var<storage, read_write> compute_fault: array<atomic<u32>, ${FAULT_SLOTS}>;
+@group(0) @binding(4) var<storage, read_write> compute_fault: array<atomic<u32>, ${FAULT_SLOTS + (back ? 1 : 0)}>;
 @group(0) @binding(5) var<storage, read> compute_data: array<u32>;
 var<private> compute_failed: bool;
 var<private> compute_outside: bool;
 var<private> compute_y: i32;
 var<private> compute_l: i32;
-var<workgroup> compute_ring: array<array<u32, ${width + 2 * around}>, ${ring}>;
+var<workgroup> compute_ring: array<array<u32, ${width + 2 * around}>, ${ring}>;${back ? '\nvar<workgroup> compute_settled: u32;' : ''}
 fn compute_stop() { compute_failed = true; }
 fn compute_far(x: f32) -> bool { return (bitcast<u32>(x) & 0x7f800000u) == 0x7f800000u || abs(x) > ${around}f || floor(x) != x; }
 fn neighbor(right: f32, down: f32) -> f32 {
@@ -210,7 +216,11 @@ ${program.functions.map((body, index) => functionText(`f${index}`, body, argCoun
 ${functionText('kernel', program, argCount)}
 @compute @workgroup_size(${width})
 fn compute_main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) local: u32) {
-  let l = i32(local);
+  let l = i32(local);${back ? `
+  // Without a change in the step before, this one and all later ones leave the cells alone.
+  if (local == 0u) { compute_settled = select(0u, 1u, atomicLoad(&compute_fault[${FAULT_SLOTS}]) + 1u < compute_step.number); }
+  if (workgroupUniformLoad(&compute_settled) == 1u) { return; }
+  var changed = false;` : ''}
   let rows = compute_step.rows;
   let columns = compute_step.columns;
   let across = (columns + ${width - 1}) / ${width};
@@ -228,12 +238,14 @@ fn compute_main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocati
       compute_l = l;
       let result = kernel(${passed.join(', ')});
       let bits = ${program.result === 'bool' ? 'u32(result)' : 'bitcast<u32>(result)'};
-      compute_results[cell] = bits;${wgslType(program.result) === 'f32' ? '\n      if ((bits & 0x7f800000u) == 0x7f800000u) { compute_stop(); }' : ''}
+      ${back ? `if (${apart(asCell('bits'), asCell(before))}) { changed = true; }
+      ` : ''}compute_results[cell] = bits;${wgslType(program.result) === 'f32' ? '\n      if ((bits & 0x7f800000u) == 0x7f800000u) { compute_stop(); }' : ''}
       // Later cells of this invocation have larger numbers, so the first one that failed is kept.
       if (compute_failed) { atomicMin(&compute_fault[compute_step.slot], u32(cell) * 2u + select(1u, 0u, compute_outside)); }
     }
     workgroupBarrier();
-  }
+  }${back ? `
+  if (changed) { atomicMax(&compute_fault[${FAULT_SLOTS}], compute_step.number); }` : ''}
 }
 `;
 }

@@ -14,6 +14,8 @@ export interface GridProgram {
   plain(at: (row: number, column: number) => number, row: number, column: number, index: number): number;
   /** One more than the largest cell to begin with. */
   kinds: number;
+  /** Is 0 unless given. */
+  least?: number;
   args: number[];
 }
 const make = (lowered: Lowered, bindings: Binding[], grid: GridRule, rest: Omit<GridProgram, 'lowered' | 'kernel'>): GridProgram =>
@@ -66,11 +68,17 @@ const heat = make(lower([source({cell: 'number'}, 'heat'), save([
   plain: (at, y, x) => at(y, x) + 0.2 * (((at(y, x + 1) + at(y, x - 1)) + (at(y + 1, x) + at(y - 1, x))) - 4 * at(y, x))
 });
 
-export const gridPrograms = {life, lifeOfBooleans, far, heat};
+/** The larger number wins over the cell to its right, so a row comes to rest when its largest one went around. */
+const left: Node = {opcode: 'kubohiroyacompute_convertNumber', fields: {TYPE: 'i32'}, inputs: {VALUE: neighbor(-1, 0)}};
+const spread = make(lower([{...typed('spread', {cell: 'int32'}), returns: {type: 'integer', format: 'int32'}}, save([
+  when(op('gt', left, arg('cell')), [give(left)]), give(arg('cell'))
+])]), ['item'], {around: 1, edge: 'wrap'}, {kinds: 9, least: -4, args: [], plain: (at, y, x) => Math.max(at(y, x), at(y, x - 1))});
 
-export const gridTask = ({kinds, args}: GridProgram, rows: number, columns: number, times: number): GridTask => {
+export const gridPrograms = {life, lifeOfBooleans, far, heat, spread};
+
+export const gridTask = ({kinds, least = 0, args}: GridProgram, rows: number, columns: number, times: number): GridTask => {
   const random = randomNumbers(rows * 1000 + columns);
-  return {rows, columns, times, args, outer: [], items: Float64Array.from({length: rows * columns}, () => random(kinds))};
+  return {rows, columns, times, args, outer: [], items: Float64Array.from({length: rows * columns}, () => least + random(kinds))};
 };
 
 /** All steps in plain JavaScript, looking every place up. */
@@ -85,4 +93,17 @@ export function plainSteps({plain}: GridProgram, {edge}: GridRule, {rows, column
     cells = cells.map((_, index) => plain(at, Math.floor(index / columns), index % columns, index));
   }
   return cells;
+}
+
+/** Step by step in plain JavaScript, until no cell differs from what it was `back` steps ago. */
+export function plainSettle(made: GridProgram, rule: GridRule, task: GridTask): {values: Float64Array; steps: number} {
+  const states = [task.items as Float64Array];
+  for (let steps = 1; steps <= task.times; steps++) {
+    const values = plainSteps(made, rule, {...task, times: 1, items: states.at(-1) as Float64Array<ArrayBuffer>});
+    const before = states.at(-rule.back!);
+    if (before && values.every((value, index) => Math.abs(value - before[index]!) <= (task.within ?? 0))) return {values, steps};
+    states.push(values);
+    if (states.length > 2) states.shift();
+  }
+  return {values: states.at(-1)!, steps: task.times};
 }

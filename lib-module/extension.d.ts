@@ -23,6 +23,10 @@ interface Steps {
     AROUND: unknown;
     EDGE: unknown;
 }
+interface Settling {
+    BACK: unknown;
+    WITHIN: unknown;
+}
 export declare class ComputeExtension implements TurboWarpExtension {
     private readonly scratch;
     private readonly runtime;
@@ -56,6 +60,10 @@ export declare class ComputeExtension implements TurboWarpExtension {
         THEN: unknown;
     }, util: BlockUtility): void;
     promiseSteps(args: StartArgs & Items & Into & Steps, util: BlockUtility): string;
+    startSettle(args: StartArgs & Items & Into & Steps & Settling & {
+        THEN: unknown;
+    }, util: BlockUtility): void;
+    promiseSettle(args: StartArgs & Items & Into & Steps & Settling, util: BlockUtility): string;
     startReduce(args: StartArgs & Items & Combining & {
         THEN: unknown;
     }, util: BlockUtility): void;
@@ -63,6 +71,7 @@ export declare class ComputeExtension implements TurboWarpExtension {
     /** Only a converted function has cells around its own. */
     neighbor(): string;
     private gridOf;
+    private settlingGridOf;
     private target;
     private itemsOf;
     private countOf;

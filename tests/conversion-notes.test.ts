@@ -62,7 +62,7 @@ describe('the notes', () => {
 
   it('mark a cell around the own one where there is no table', () => {
     define(source({x: 'number'}, 'f'), 'stepped', give(around));
-    targets.push({id: 'main', blocks: {_blocks: script(start('f', 'auto', 'startSteps'))}});
+    targets.push({id: 'main', blocks: {_blocks: script(start('f', 'auto', 'startSteps'), start('f', 'auto', 'startSettle'))}});
     expect(notes('stepped')).toEqual([]);
     targets.push({id: 'other', blocks: {_blocks: script(start('f'))}});
     const [note] = notes('stepped', 'ja');

@@ -31,7 +31,7 @@ export interface Use {
 }
 
 const COLLECTS = new Set(['startCollect', 'promiseCollect']);
-const STEPS = new Set(['startSteps', 'promiseSteps']);
+const STEPS = new Set(['startSteps', 'promiseSteps', 'startSettle', 'promiseSettle']);
 const REDUCES = new Set(['startReduce', 'promiseReduce']);
 const STARTS = new Set([...COLLECTS, ...STEPS, 'startItems', 'startCount', 'startInto', 'promiseItems', 'promiseCount', 'promiseInto']);
 

@@ -14,7 +14,7 @@ export function createJsGridEngine(kernel) {
     return (task, progress) => {
         const { columns, args, outer, arrays } = task;
         const tables = [0, 1].map(() => new Float64Array(paddedLength(task, rule)));
-        return stepThrough(task, rule, tables, progress, (row, place, from) => {
+        return stepThrough(task, rule, kernel.program.result === 'f32', tables, progress, (row, place, from) => {
             scope.cells = { numbers: tables[from], first: place, stride: columns + 2 * rule.around, around: rule.around };
             const result = run({ start: row * columns, count: columns, items: tables[from].subarray(place, place + columns), args, outer, ...(arrays ? { arrays } : {}) });
             if ('fault' in result)

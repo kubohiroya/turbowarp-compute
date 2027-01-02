@@ -42,7 +42,8 @@ export type TaskOutcome =
 /** For a kernel that collects, the numbers of the items it found in rising order. */
 {
     state: 'done';
-    values: Float64Array<ArrayBuffer> | Uint32Array<ArrayBuffer>;
+    values: Float64Array<ArrayBuffer> | Uint32Array<ArrayBuffer>; /** Of a grid: how many were done. */
+    steps?: number;
     stats: TaskStats;
 } | {
     state: 'failed' | 'cancelled';

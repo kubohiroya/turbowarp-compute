@@ -1,17 +1,23 @@
 import { ComputeError } from './errors.js';
 import { MAX_AROUND } from './grid.js';
 import { isInteger } from './ir.js';
+const BACK = { previous: 1, 'two ago': 2 };
 const invalid = (message) => new ComputeError('INVALID_INPUT', message);
-export function readGrid({ times, around, edge }, shape) {
+export function readGrid({ times, around, edge, settle }, shape) {
     if (!Number.isInteger(times) || times < 0)
         throw invalid('The number of steps must be a whole number, 0 or more.');
     if (!Number.isInteger(around) || around < 0 || around > MAX_AROUND)
         throw invalid(`The cells around must reach 0 to ${MAX_AROUND} cells far.`);
     if (edge !== 'wrap' && edge !== 'zero')
         throw invalid(`There is no edge ${edge}.`);
+    const back = settle && BACK[settle.back];
+    if (settle && !back)
+        throw invalid(`Cells cannot be compared with ${settle.back}.`);
+    if (settle && !(Number.isFinite(settle.within) && settle.within >= 0))
+        throw invalid('The difference must be a number, 0 or more.');
     if (shape?.length !== 2)
         throw invalid('The cells must be a table: an array with rows and columns, or a buffer made from one.');
-    return { rule: { around, edge }, size: { rows: shape[0], columns: shape[1], times } };
+    return { rule: { around, edge, ...(back ? { back } : {}) }, size: { rows: shape[0], columns: shape[1], times, ...(settle ? { within: settle.within } : {}) } };
 }
 /** The block works in a grid only, where there are cells around the own one. */
 export function checkNoNeighbor({ name }, { neighbor }) {

@@ -288,6 +288,19 @@ describe('starting a task', () => {
     submitted[1]!.callbacks.onSettled({state: 'done', values: Float64Array.of(1, 2, 3, 4), stats: {totalMs: 1, workMs: 1, runMs: 1}});
     expect(await adopted[0]).toBe('out');
 
+    expect(info('steps')).toBe('');
+    const settling = {...args, TIMES: '50', BACK: 'two ago', WITHIN: '0.5'};
+    extension.startSettle({...settling, THEN: 'show'}, util);
+    expect(submitted[2]!.request).toMatchObject({grid: {rows: 2, columns: 2, times: 50, within: 0.5}, kernel: {grid: {around: 2, edge: 'wrap', back: 2}}});
+    submitted[2]!.callbacks.onSettled({state: 'done', values: Float64Array.of(1, 2, 3, 4), steps: 7, stats: {totalMs: 1, workMs: 1, runMs: 1}});
+    expect([info('steps'), info('progress'), calls.at(-1)!.args]).toEqual([7, 100, {result: 'out', error: '', task: 3}]);
+    extension.promiseSettle({...settling, BACK: 'previous', WITHIN: ''}, util);
+    expect(submitted[3]!.request).toMatchObject({grid: {within: 0}, kernel: {grid: {back: 1}}});
+    extension.promiseSettle({...settling, WITHIN: -1}, util);
+    expect(extension.lastError()).toContain('The difference must be a number, 0 or more');
+    extension.promiseSettle({...settling, BACK: 'x'}, util);
+    expect(extension.lastError()).toContain('cannot be compared with x');
+
     expect(step({ITEMS: '[1,2]'})).toContain('must be a table');
     expect(step({AROUND: 99})).toContain('0 to 15 cells far');
     expect(step({FUNCTION: 'above'})).toContain('returns a boolean, which cannot be the cell of the next step');
@@ -295,7 +308,7 @@ describe('starting a task', () => {
     expect(step({ENGINE: 'webgpu'})).toContain('works only with blocks');
     start('shift', '[1]');
     expect(extension.lastError()).toContain('only a function that steps through a table can do');
-    expect([submitted.length, extension.neighbor()]).toEqual([2, '']);
+    expect([submitted.length, extension.neighbor()]).toEqual([4, '']);
   });
 
   it('reduces items to one value, without a buffer', async () => {

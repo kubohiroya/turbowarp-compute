@@ -11,6 +11,6 @@ export declare function nextParts(from: {
     step: number;
     tile: number;
 }, tiles: number, times: number, wanted: number): Part[];
-/** Runs all steps of a grid on the GPU. Cells come back only after the last one; in between, only faults are looked at. */
+/** Runs all steps of a grid on the GPU. Cells come back only after the last one; in between, only faults are looked at, and whether cells still change. */
 export declare function createGpuGridEngine(kernel: Kernel): RunGrid;
 export {};
