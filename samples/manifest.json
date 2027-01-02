@@ -53,6 +53,22 @@
         }
       ],
       "instructions": "The green flag blurs the photo: every number of the result is the average of the pixels around it. The slider says how far around."
+    },
+    {
+      "name": "life",
+      "title": "Game of Life, all cells at once",
+      "extensions": {
+        "kubohiroyaarrays": "https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-arrays@0.1.1/dist/turbowarp-arrays.js",
+        "kubohiroyanamedfunctions": "https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-named-functions@0.31.0/dist/turbowarp-named-functions.js",
+        "lmsTempVars2": "https://extensions.turbowarp.org/Lily/TempVariables2.js"
+      },
+      "checks": [
+        {
+          "variable": "status",
+          "equals": "running"
+        }
+      ],
+      "instructions": "The green flag scatters cells at random and keeps stepping all 43200 of them. The slider says how many generations to step for each picture."
     }
   ]
 }
