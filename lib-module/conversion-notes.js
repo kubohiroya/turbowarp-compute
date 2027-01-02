@@ -1,7 +1,8 @@
 /** Where an editor finds, on the VM's runtime, the blocks that keep a function from being converted. */
 export const CONVERSION_NOTES_PORT = Symbol.for('@kubohiroya/turbowarp-compute/conversion-notes/v1');
 const COLLECTS = new Set(['startCollect', 'promiseCollect']);
-const STARTS = new Set([...COLLECTS, 'startItems', 'startCount', 'startInto', 'promiseItems', 'promiseCount', 'promiseInto']);
+const STEPS = new Set(['startSteps', 'promiseSteps']);
+const STARTS = new Set([...COLLECTS, ...STEPS, 'startItems', 'startCount', 'startInto', 'promiseItems', 'promiseCount', 'promiseInto']);
 /** What a person typed or chose in the input, unless there is a reporter in it. */
 function typed(block, name, blocks) {
     const inside = blocks[block.inputs?.[name]?.block ?? ''];
@@ -36,7 +37,7 @@ export function readUses(targets, extensionId) {
             }
             // `compare` always works the blocks out as well.
             const engine = starting ? typed(block, 'ENGINE', blocks) : 'js';
-            starts.push({ callee, targetId, ...(COLLECTS.has(name) ? { collect: true } : {}), language: engine === 'js' ? undefined : engine === 'webgpu' ? 'wgsl' : 'wat' });
+            starts.push({ callee, targetId, ...(COLLECTS.has(name) ? { collect: true } : {}), ...(STEPS.has(name) ? {} : { plain: true }), language: engine === 'js' ? undefined : engine === 'webgpu' ? 'wgsl' : 'wat' });
         }
     }
     const uses = new Map();

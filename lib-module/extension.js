@@ -7,6 +7,7 @@ import { checkWgsl } from './engine-wgsl.js';
 import { CONVERSION_NOTES_PORT, noteText, readUses } from './conversion-notes.js';
 import { ComputeError } from './errors.js';
 import { callFunction, CALL_BLOCKS_PORT, FUNCTION_CALLS_PORT } from './function-port.js';
+import { checkNoNeighbor, checkStep, readGrid, wholeSteps } from './grid-input.js';
 import { bindArguments, MAX_ITEMS, readCount, readGiven, readItems } from './input.js';
 import { isJapanese, japaneseLabels, japaneseMenuTexts } from './japanese-labels.js';
 import { BIT_OPERATIONS, lowerFunction, NUMBER_TYPES } from './lower.js';
@@ -96,6 +97,20 @@ export class ComputeExtension {
     }
     promiseCollect(args, util) {
         return this.startPromise(args, () => readGiven(args.ITEMS, this.buffers), util, { ...this.target(args), collect: true });
+    }
+    startSteps(args, util) {
+        this.startThenCall(args, () => readGiven(args.ITEMS, this.buffers), util, { ...this.target(args), grid: this.gridOf(args) });
+    }
+    promiseSteps(args, util) {
+        return this.startPromise(args, () => readGiven(args.ITEMS, this.buffers), util, { ...this.target(args), grid: this.gridOf(args) });
+    }
+    /** Only a converted function has cells around its own. */
+    neighbor() {
+        return '';
+    }
+    gridOf({ TIMES, AROUND, EDGE }) {
+        const { Cast } = this.scratch;
+        return { times: Cast.toNumber(TIMES), around: Cast.toNumber(AROUND), edge: Cast.toString(EDGE) };
     }
     target({ BUFFER }) {
         return { buffer: this.scratch.Cast.toString(BUFFER) };
@@ -300,7 +315,7 @@ export class ComputeExtension {
         this.error = '';
         try {
             const given = input();
-            const { request, program, source } = this.request(args, given, targetId, into ? MAX_BUFFER : MAX_ITEMS, into?.collect);
+            const { request, program, source } = this.request(args, given, targetId, into ? MAX_BUFFER : MAX_ITEMS, into);
             task.handle = this.manager.submit(request, {
                 onStarted: () => { task.state = 'running'; },
                 onProgress: (done, total) => { task.progress = Math.floor((done / total) * 100); },
@@ -317,12 +332,21 @@ export class ComputeExtension {
             queueMicrotask(() => finish({ state: 'failed', error: describe(error) }));
         }
     }
-    request(args, given, targetId, max, collect) {
+    request(args, given, targetId, max, into) {
         const engine = readEngine(this.scratch.Cast.toString(args.ENGINE));
-        const { source, program, outer: variables, arrays: sources } = this.programFor(args.FUNCTION, engine, targetId);
+        const { source, program: converted, outer: variables, arrays: sources, neighbor } = this.programFor(args.FUNCTION, engine, targetId);
+        const collect = into?.collect;
+        let program = converted;
+        const grid = into?.grid && readGrid(into.grid, shapeOf(given));
+        if (!grid)
+            checkNoNeighbor(source, { neighbor });
         if (collect)
             checkCondition(source, program);
         const { bindings, args: values, itemRule } = bindArguments(source, program.params, args.ARGS, 'count' in given);
+        if (grid) {
+            checkStep(source, program, itemRule);
+            program = wholeSteps(program, itemRule);
+        }
         const outer = variables.map((variable) => this.read(variable));
         const input = readItems(given, itemRule, max);
         if (engine === 'webgpu')
@@ -333,8 +357,8 @@ export class ComputeExtension {
         const reading = arrays.length > 0;
         return {
             request: {
-                kernel: { program, bindings, ...(collect ? { collect } : {}), ...(reading ? { arrays: arrays.map(({ kind }) => kind) } : {}) }, input, args: values, outer,
-                ...(reading ? { arrays } : {}), engine, timeoutMs: this.timeoutMs
+                kernel: { program, bindings, ...(collect ? { collect } : {}), ...(grid ? { grid: grid.rule } : {}), ...(reading ? { arrays: arrays.map(({ kind }) => kind) } : {}) }, input, args: values, outer,
+                ...(reading ? { arrays } : {}), ...(grid ? { grid: grid.size } : {}), engine, timeoutMs: this.timeoutMs
             }, program, source
         };
     }
@@ -390,15 +414,17 @@ export class ComputeExtension {
         if (!this.runtime || !this.port())
             return [];
         const originals = this.runtime.targets.filter(({ isOriginal }) => isOriginal !== false);
-        for (const { callee, targetId: from, collect } of readUses(originals, extensionConfig.id)) {
+        for (const { callee, targetId: from, collect, plain } of readUses(originals, extensionConfig.id)) {
             let source;
             try {
                 source = this.port()?.resolve(callee, from);
                 if (!source)
                     continue;
-                const { program } = this.convert(callee, from);
+                const lowered = this.convert(callee, from);
                 if (collect)
-                    checkCondition(source, program);
+                    checkCondition(source, lowered.program);
+                if (plain)
+                    checkNoNeighbor(source, lowered);
             }
             catch (error) {
                 // A definition that Named Functions itself refuses is for that extension to report.

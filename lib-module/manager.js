@@ -1,6 +1,7 @@
-import { releaseProxy, wrap } from 'comlink';
+import { proxy, releaseProxy, wrap } from 'comlink';
 import { join } from './collect.js';
 import { ComputeError } from './errors.js';
+import { GPU_RANGE, paced } from './pace.js';
 export const DEFAULT_TIMEOUT_MS = 30000;
 /** The Worker of the GPU keeps the time itself. It is ended only if it does not answer after this long. */
 const GRACE_MS = 1000;
@@ -8,11 +9,6 @@ const GRACE_MS = 1000;
 const MAX_TIMEOUT_MS = 2 ** 31 - 1 - GRACE_MS;
 /** Ranges for each Worker: enough to even out items of different cost. */
 const RANGES_PER_WORKER = 4;
-/** Work that a GPU has begun cannot be stopped. So a task begins with few items, and takes more while they are quick. */
-export const GPU_RANGE = 16384;
-/** How long one submission should take, and how much larger the next one may be: later items can cost more. */
-const GPU_TARGET_MS = 50;
-const GPU_GROWTH = 4;
 /** More in one submission is hardly faster, and a GPU takes at most 65,535 groups of 64 at once. */
 const GPU_LARGEST = 1048576;
 /** A Worker keeps every kernel it was sent. It is replaced after this many. */
@@ -46,8 +42,8 @@ export class TaskManager {
         const lane = request.engine === 'webgpu' ? 'gpu' : 'cpu';
         const task = {
             id: this.nextId++, request, lane, kernelId: this.kernelId(request), callbacks, total,
-            values: new Float64Array(request.kernel.collect ? 0 : total), found: new Map(), waiting: ranges(total, lane === 'gpu' ? 1 : this.size.cpu * RANGES_PER_WORKER),
-            size: lane === 'gpu' ? GPU_RANGE : Infinity,
+            values: new Float64Array(request.kernel.collect ? 0 : total), found: new Map(), waiting: ranges(total, lane === 'gpu' || request.grid ? 1 : this.size.cpu * RANGES_PER_WORKER),
+            size: lane === 'gpu' && !request.grid ? GPU_RANGE : Infinity,
             done: 0, submitted: this.now(), workMs: 0, engine: undefined, started: undefined, timer: undefined
         };
         this.tasks.set(task.id, task);
@@ -132,7 +128,7 @@ export class TaskManager {
     async run(slot, task, { start, count }) {
         clearTimeout(slot.idle);
         slot.task = task;
-        const { kernel, engine, input, args, outer = [], arrays } = task.request;
+        const { kernel, engine, input, args, outer = [], arrays, grid } = task.request;
         const limit = limitOf(task);
         if (task.started === undefined) {
             task.started = this.now();
@@ -152,8 +148,9 @@ export class TaskManager {
                     ...(known ? {} : { prepare: { kernel, engine } }),
                     ...(arrays ? { task: task.id, ...(sent ? {} : { arrays }) } : {}),
                     ...(limit && task.lane === 'gpu' ? { limitMs: Math.max(1, limit - (this.now() - task.started)) } : {}),
+                    ...(grid ? { grid } : {}),
                     range: { start, count, args, outer, ...('items' in input ? { items: input.items.slice(start, start + count) } : {}) }
-                })]);
+                }, ...(grid ? [proxy((steps) => this.report(task, steps, grid.times))] : []))]);
             slot.proven = true;
             this.free(slot);
             // A task that settled in the meantime ends its Workers, so an answer always belongs to a live one.
@@ -168,6 +165,10 @@ export class TaskManager {
         }
         this.pump();
     }
+    report(task, done, total) {
+        if (this.tasks.has(task.id))
+            guard(() => task.callbacks.onProgress?.(done, total));
+    }
     accept(task, start, count, response) {
         if (!this.tasks.has(task.id))
             return;
@@ -178,7 +179,8 @@ export class TaskManager {
             return;
         }
         if ('fault' in response) {
-            this.settle(task, response.outside ? new ComputeError('OUTSIDE', `Item ${response.fault} (from 0) reads a place that an array does not have.`, { item: response.fault }) : new ComputeError('NUMERIC', `Item ${response.fault} (from 0) gives a value that is not a finite number, or compares one.`, { item: response.fault }));
+            const item = `Item ${response.fault} (from 0)${response.step === undefined ? '' : ` in step ${response.step + 1}`}`;
+            this.settle(task, response.outside ? new ComputeError('OUTSIDE', `${item} reads a place that ${task.request.grid ? 'is too far away or that an array does not have' : 'an array does not have'}.`, { item: response.fault }) : new ComputeError('NUMERIC', `${item} gives a value that is not a finite number, or compares one.`, { item: response.fault }));
             return;
         }
         if ('found' in response)
@@ -243,7 +245,7 @@ function take({ waiting, size }) {
 }
 /** From what the last range took. Much shorter ones would only add trips to the GPU. */
 function nextSize(count, ms) {
-    return Math.min(GPU_LARGEST, Math.max(GPU_RANGE, Math.floor(count * Math.min(GPU_GROWTH, GPU_TARGET_MS / Math.max(ms, 0.1)))));
+    return Math.min(GPU_LARGEST, Math.max(GPU_RANGE, paced(count, ms)));
 }
 function ranges(total, parts) {
     const count = Math.min(total, parts);

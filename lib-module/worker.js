@@ -1,8 +1,9 @@
-import { expose, transfer } from 'comlink';
+import { expose, releaseProxy, transfer } from 'comlink';
 import { fromFlags } from './collect.js';
 import { createGpuEngine, EngineError, releaseArrays } from './engine-gpu.js';
-import { createJsEngine } from './engine-js.js';
-import { createWasmEngine } from './engine-wasm.js';
+import { createGpuGridEngine } from './engine-gpu-grid.js';
+import { createJsEngine, createJsGridEngine } from './engine-js.js';
+import { createWasmEngine, createWasmGridEngine } from './engine-wasm.js';
 import { isHandwritten } from './ir.js';
 /** Plain functions, so tests can use them without a Worker. */
 export function createComputeWorker() {
@@ -15,7 +16,7 @@ export function createComputeWorker() {
                 releaseArrays(arrays);
             kept.delete(task);
         },
-        async run({ id, prepare, range, task, arrays, limitMs }) {
+        async run({ id, prepare, range, grid, task, arrays, limitMs }, progress) {
             let kernel = ready.get(id);
             if (!kernel) {
                 if (!prepare)
@@ -29,7 +30,9 @@ export function createComputeWorker() {
             const before = performance.now();
             let result;
             try {
-                result = await kernel.run(read ? { ...range, arrays: read } : range, limitMs);
+                const given = read ? { ...range, arrays: read } : range;
+                result = grid ? await kernel.runGrid({ ...given, ...grid, items: range.items }, (steps) => { void progress?.(steps); }, limitMs)
+                    : await kernel.run(given, limitMs);
                 if (kernel.collect && 'values' in result)
                     result = { found: fromFlags(result.values, range.start) };
             }
@@ -37,6 +40,11 @@ export function createComputeWorker() {
                 if (!(error instanceof EngineError))
                     throw error;
                 result = { failed: error.code, message: error.message };
+            }
+            finally {
+                // The type stays out of the signature, as the declarations of this package cannot refer to Comlink.
+                if (progress && releaseProxy in progress)
+                    progress[releaseProxy]();
             }
             const response = { ...result, engine: kernel.engine, ms: performance.now() - before };
             if ('values' in response)
@@ -46,6 +54,8 @@ export function createComputeWorker() {
     };
 }
 function start(kernel, choice) {
+    if (kernel.grid)
+        return startGrid(kernel, choice);
     if (choice === 'webgpu')
         return { engine: 'webgpu', run: createGpuEngine(kernel) };
     if (isHandwritten(kernel.program))
@@ -57,9 +67,24 @@ function start(kernel, choice) {
         catch (error) {
             // `auto` may use JavaScript instead, and says so. A chosen engine is never replaced.
             if (choice === 'wasm')
-                throw new Error(`WebAssembly cannot be used here: ${String(error)}`);
+                throw noWasm(error);
         }
     }
     return { engine: 'js', run: createJsEngine(kernel) };
 }
+function startGrid(kernel, choice) {
+    if (choice === 'webgpu')
+        return { engine: 'webgpu', runGrid: createGpuGridEngine(kernel) };
+    if (choice !== 'js') {
+        try {
+            return { engine: 'wasm', runGrid: createWasmGridEngine(kernel) };
+        }
+        catch (error) {
+            if (choice === 'wasm')
+                throw noWasm(error);
+        }
+    }
+    return { engine: 'js', runGrid: createJsGridEngine(kernel) };
+}
+const noWasm = (error) => new Error(`WebAssembly cannot be used here: ${String(error)}`);
 export const exposeComputeWorker = () => expose(createComputeWorker());

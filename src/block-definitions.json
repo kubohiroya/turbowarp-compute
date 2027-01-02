@@ -282,6 +282,110 @@
       }
     },
     {
+      "opcode": "startSteps",
+      "blockType": "COMMAND",
+      "text": "step all cells of [ITEMS] with [FUNCTION] [TIMES] times around [AROUND] beyond the edge [EDGE] arguments [ARGS] on [ENGINE] into buffer [BUFFER] then call [THEN]",
+      "description": "Works out every cell of a table from the cells around it, and does so again with the results, as often as it says: the Game of Life, heat that spreads, and so on. The table is an array of TurboWarp-Arrays with rows and columns, or a buffer made from one. The function gets the cell, then its number, and reads others with `cell around`, up to AROUND cells far (0 to 15). All cells of a step see the cells as they were before it. What it returns has the type of the cell. Only the last step goes into the buffer. With WebGPU the cells stay on the GPU in between, and those around are read from a ring buffer. With WebAssembly and JavaScript one Worker does it all.",
+      "arguments": {
+        "FUNCTION": {
+          "type": "STRING",
+          "defaultValue": "next"
+        },
+        "ITEMS": {
+          "type": "STRING",
+          "defaultValue": "cells"
+        },
+        "TIMES": {
+          "type": "NUMBER",
+          "defaultValue": "1"
+        },
+        "AROUND": {
+          "type": "NUMBER",
+          "defaultValue": "1"
+        },
+        "EDGE": {
+          "type": "STRING",
+          "defaultValue": "wrap",
+          "menu": "edges"
+        },
+        "ARGS": {
+          "type": "STRING",
+          "defaultValue": "{}"
+        },
+        "ENGINE": {
+          "type": "STRING",
+          "defaultValue": "auto",
+          "menu": "engines"
+        },
+        "BUFFER": {
+          "type": "STRING",
+          "defaultValue": "cells"
+        },
+        "THEN": {
+          "type": "STRING",
+          "defaultValue": "show result"
+        }
+      }
+    },
+    {
+      "opcode": "promiseSteps",
+      "blockType": "REPORTER",
+      "text": "step all cells of [ITEMS] with [FUNCTION] [TIMES] times around [AROUND] beyond the edge [EDGE] arguments [ARGS] on [ENGINE] into buffer [BUFFER]",
+      "description": "Starts the same work and reports a promise for the name of the buffer, to use with the `await` blocks of Named Functions.",
+      "arguments": {
+        "FUNCTION": {
+          "type": "STRING",
+          "defaultValue": "next"
+        },
+        "ITEMS": {
+          "type": "STRING",
+          "defaultValue": "cells"
+        },
+        "TIMES": {
+          "type": "NUMBER",
+          "defaultValue": "1"
+        },
+        "AROUND": {
+          "type": "NUMBER",
+          "defaultValue": "1"
+        },
+        "EDGE": {
+          "type": "STRING",
+          "defaultValue": "wrap",
+          "menu": "edges"
+        },
+        "ARGS": {
+          "type": "STRING",
+          "defaultValue": "{}"
+        },
+        "ENGINE": {
+          "type": "STRING",
+          "defaultValue": "auto",
+          "menu": "engines"
+        },
+        "BUFFER": {
+          "type": "STRING",
+          "defaultValue": "cells"
+        }
+      }
+    },
+    {
+      "opcode": "neighbor",
+      "blockType": "REPORTER",
+      "text": "cell around: right [RIGHT] down [DOWN]",
+      "description": "In a function that steps through a table, reports a cell by how far it is from the own one; negative numbers are to the left and up, and 0 and 0 is the cell itself. true and false are 1 and 0. Farther away than the start block says, the task fails with `OUTSIDE`. Anywhere else it reports empty text.",
+      "arguments": {
+        "RIGHT": {
+          "type": "NUMBER",
+          "defaultValue": "1"
+        },
+        "DOWN": {
+          "type": "NUMBER",
+          "defaultValue": "0"
+        }
+      }
+    },
+    {
       "opcode": "setBuffer",
       "blockType": "COMMAND",
       "text": "set buffer [BUFFER] to [NUMBERS] as [TYPE]",
@@ -580,6 +684,19 @@
         {
           "text": "WebGPU",
           "value": "webgpu"
+        }
+      ]
+    },
+    "edges": {
+      "acceptReporters": true,
+      "items": [
+        {
+          "text": "opposite edge",
+          "value": "wrap"
+        },
+        {
+          "text": "0",
+          "value": "zero"
         }
       ]
     }

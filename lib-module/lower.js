@@ -12,6 +12,7 @@ const LOCAL = {
     set: 'lmsTempVars2_setThreadVariable', change: 'lmsTempVars2_changeThreadVariable', get: 'lmsTempVars2_getThreadVariable'
 };
 const CONVERT = `${extensionConfig.id}_convertNumber`;
+const NEIGHBOR = `${extensionConfig.id}_neighbor`;
 const BITS = `${extensionConfig.id}_bitwise`;
 export const BIT_OPERATIONS = { AND: 'and', OR: 'or', XOR: 'xor', '<<': 'left', '>>': 'right' };
 /** The types by their names in the blocks. `f64` is a number without a type that asks for its 64 bits. */
@@ -74,7 +75,7 @@ export function ruleOf(source, name) {
 export function lowerFunction(source, project) {
     const shared = { project, functions: [], known: new Map(), outer: [], arrays: [], double: false, count: 0 };
     const body = new Lowering(source, shared).run();
-    return { program: { version: 2, ...body, functions: shared.functions, outer: shared.outer.length, ...(shared.double ? { double: true } : {}) }, outer: shared.outer, arrays: shared.arrays };
+    return { program: { version: 2, ...body, functions: shared.functions, outer: shared.outer.length, ...(shared.double ? { double: true } : {}) }, outer: shared.outer, arrays: shared.arrays, ...(shared.neighbor ? { neighbor: shared.neighbor } : {}) };
 }
 class Lowering {
     constructor(source, shared) {
@@ -182,6 +183,7 @@ class Lowering {
         return { statements, assigned, returns: false };
     }
     expression(id, assigned, depth) {
+        var _a;
         const block = this.enter(id, depth);
         const { opcode } = block;
         const number = (input) => asNumber(this.input(block, input, assigned, depth + 1));
@@ -250,6 +252,9 @@ class Lowering {
             }
             case BUFFER.item: return { op: 'read', array: this.buffer(block), at: [into(number('INDEX'), 'num')] };
             case BUFFER.length: return { op: 'size', array: this.buffer(block), what: 'length' };
+            case NEIGHBOR:
+                (_a = this.shared).neighbor ?? (_a.neighbor = { targetId: this.source.targetId, blockId: block.id });
+                return { op: 'neighbor', right: into(number('RIGHT'), 'num'), down: into(number('DOWN'), 'num') };
             case CONVERT: {
                 const name = this.choice(block, 'TYPE', NUMBER_TYPES);
                 if (name === 'f64')

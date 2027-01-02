@@ -172,6 +172,20 @@
       "arguments": []
     },
     {
+      "opcode": "neighbor",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "DOWN",
+          "type": "NUMBER"
+        },
+        {
+          "id": "RIGHT",
+          "type": "NUMBER"
+        }
+      ]
+    },
+    {
       "opcode": "promiseCollect",
       "blockType": "REPORTER",
       "arguments": [
@@ -268,6 +282,46 @@
         {
           "id": "ITEMS",
           "type": "STRING"
+        }
+      ]
+    },
+    {
+      "opcode": "promiseSteps",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "ARGS",
+          "type": "STRING"
+        },
+        {
+          "id": "AROUND",
+          "type": "NUMBER"
+        },
+        {
+          "id": "BUFFER",
+          "type": "STRING"
+        },
+        {
+          "id": "EDGE",
+          "type": "STRING",
+          "menu": "edges"
+        },
+        {
+          "id": "ENGINE",
+          "type": "STRING",
+          "menu": "engines"
+        },
+        {
+          "id": "FUNCTION",
+          "type": "STRING"
+        },
+        {
+          "id": "ITEMS",
+          "type": "STRING"
+        },
+        {
+          "id": "TIMES",
+          "type": "NUMBER"
         }
       ]
     },
@@ -435,6 +489,50 @@
       ]
     },
     {
+      "opcode": "startSteps",
+      "blockType": "COMMAND",
+      "arguments": [
+        {
+          "id": "ARGS",
+          "type": "STRING"
+        },
+        {
+          "id": "AROUND",
+          "type": "NUMBER"
+        },
+        {
+          "id": "BUFFER",
+          "type": "STRING"
+        },
+        {
+          "id": "EDGE",
+          "type": "STRING",
+          "menu": "edges"
+        },
+        {
+          "id": "ENGINE",
+          "type": "STRING",
+          "menu": "engines"
+        },
+        {
+          "id": "FUNCTION",
+          "type": "STRING"
+        },
+        {
+          "id": "ITEMS",
+          "type": "STRING"
+        },
+        {
+          "id": "THEN",
+          "type": "STRING"
+        },
+        {
+          "id": "TIMES",
+          "type": "NUMBER"
+        }
+      ]
+    },
+    {
       "opcode": "taskInfo",
       "blockType": "REPORTER",
       "arguments": [
@@ -457,6 +555,10 @@
     },
     {
       "id": "compared",
+      "acceptReporters": true
+    },
+    {
+      "id": "edges",
       "acceptReporters": true
     },
     {

@@ -11,6 +11,9 @@ export const japaneseLabels = {
     promiseInto: '計算を開始 関数 [FUNCTION] を [ITEMS] に 引数 [ARGS] 実行先 [ENGINE] 結果をバッファー [BUFFER] に入れる',
     startCollect: '番号を集める 関数 [FUNCTION] が真になる [ITEMS] の番号を 引数 [ARGS] 実行先 [ENGINE] バッファー [BUFFER] に入れ 終わったら [THEN] を呼ぶ',
     promiseCollect: '番号を集める 関数 [FUNCTION] が真になる [ITEMS] の番号を 引数 [ARGS] 実行先 [ENGINE] バッファー [BUFFER] に入れる',
+    startSteps: '表のマスを進める 関数 [FUNCTION] で [ITEMS] を [TIMES] 回 まわり [AROUND] マスまで 端の外 [EDGE] 引数 [ARGS] 実行先 [ENGINE] 結果をバッファー [BUFFER] に入れ 終わったら [THEN] を呼ぶ',
+    promiseSteps: '表のマスを進める 関数 [FUNCTION] で [ITEMS] を [TIMES] 回 まわり [AROUND] マスまで 端の外 [EDGE] 引数 [ARGS] 実行先 [ENGINE] 結果をバッファー [BUFFER] に入れる',
+    neighbor: 'まわりのマス 右へ [RIGHT] 下へ [DOWN]',
     setBuffer: 'バッファー [BUFFER] を [NUMBERS] にする（[TYPE]）',
     buffer: 'バッファー [BUFFER]',
     bufferArray: 'バッファー [BUFFER] を配列データに写す',
@@ -27,7 +30,8 @@ export const japaneseLabels = {
     lastError: '計算の最後のエラー'
 };
 export const japaneseMenuTexts = {
-    auto: '自動', state: '状態', progress: '進み（%）', engine: '実行先', time: '時間（ミリ秒）', error: 'エラー'
+    auto: '自動', state: '状態', progress: '進み（%）', engine: '実行先', time: '時間（ミリ秒）', error: 'エラー',
+    'opposite edge': '反対側の端', '0': '0'
 };
 export function isJapanese(translate) {
     const language = translate.language;

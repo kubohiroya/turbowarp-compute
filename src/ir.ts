@@ -37,6 +37,8 @@ export type Expression =
   | {op: 'outer'; index: number}
   /** One number of an array: by its place, by row and column, or also by channel for a picture. All count from 0. */
   | {op: 'read'; array: number; at: readonly [Expression] | readonly [Expression, Expression]; channel?: number}
+  /** A cell of the table that the steps go through, counted from the own one. Only for a kernel with `grid`. */
+  | {op: 'neighbor'; right: Expression; down: Expression}
   | {op: 'size'; array: number; what: 'length' | 'rows' | 'columns'}
   /** Stops the task unless the value (`num` or `f32`) is a finite number, and a whole one if asked. */
   | {op: 'checked'; whole: boolean; value: Expression}
@@ -83,7 +85,7 @@ export function typeOf(expression: Expression): ValueType {
   switch (expression.op) {
     case 'param': case 'local': case 'call': case 'convert': case 'bits': return expression.type;
     case 'true': case 'false': case 'lt': case 'gt': case 'equals': case 'and': case 'or': case 'not': return 'bool';
-    case 'outer': case 'read': case 'size': return 'num';
+    case 'outer': case 'read': case 'size': case 'neighbor': return 'num';
     case 'checked': return typeOf(expression.value);
     default: return expression.type ?? 'num';
   }

@@ -11,7 +11,7 @@ export class EngineError extends Error {
   }
 }
 
-const NO_FAULT = 0xffffffff;
+export const NO_FAULT = 0xffffffff;
 const FAULT_SIZE = 4;
 
 let current: Promise<GPUDevice> | undefined;
@@ -46,7 +46,7 @@ async function requestDevice(): Promise<GPUDevice> {
   }
 }
 
-interface Prepared {
+export interface Prepared {
   device: GPUDevice;
   layout: GPUBindGroupLayout;
   pipeline: GPUComputePipeline;
@@ -54,14 +54,21 @@ interface Prepared {
 
 /** Runs a program on the GPU. Each range is one submission, and nothing is kept on the GPU in between. */
 export function createGpuEngine(kernel: AnyKernel): RunRangeLater {
-  const code = compileWgsl(kernel);
+  const attempt = withDevice(compileWgsl(kernel), isHandwritten(kernel.program) ? kernel.program.source.split('\n').length : 0);
+  return (range, limitMs) => {
+    const work = range.count === 0 ? Promise.resolve({values: new Float64Array(0)}) : attempt((prepared) => run(prepared, kernel, range));
+    return limitMs === undefined ? work : within(limitMs, work);
+  };
+}
+
+/** Does work with the compiled code, and tells what went wrong in the words of this extension. */
+export function withDevice(code: string, ownLines = 0, steps = false) {
   let prepared: Prepared | undefined;
-  const attempt: RunRangeLater = async (range) => {
-    if (range.count === 0) return {values: new Float64Array(0)};
+  return async (work: (prepared: Prepared) => Promise<RangeResult>): Promise<RangeResult> => {
     const device = await acquireDevice();
     try {
-      if (prepared?.device !== device) prepared = await compile(device, code, isHandwritten(kernel.program) ? kernel.program.source.split('\n').length : 0);
-      return await run(prepared, kernel, range);
+      if (prepared?.device !== device) prepared = await compile(device, code, ownLines, steps);
+      return await work(prepared);
     } catch (error) {
       if (await isLost(device)) {
         throw new EngineError('DEVICE_LOST', 'The GPU was lost in the middle of the task. Starting it again may work.');
@@ -69,15 +76,14 @@ export function createGpuEngine(kernel: AnyKernel): RunRangeLater {
       throw error instanceof EngineError ? error : new EngineError('UNAVAILABLE', `WebGPU failed: ${messageOf(error)}`);
     }
   };
-  return (range, limitMs) => (limitMs === undefined ? attempt(range) : within(limitMs, attempt(range)));
 }
 
 /** An error in the first lines, which are handwritten, is reported with its line. */
-async function compile(device: GPUDevice, code: string, ownLines: number): Promise<Prepared> {
+export async function compile(device: GPUDevice, code: string, ownLines: number, steps = false): Promise<Prepared> {
   // Written out, as the layout made from the code would leave out what a function does not read.
   const layout = device.createBindGroupLayout({
     entries: (['uniform', 'read-only-storage', 'read-only-storage', 'storage', 'storage', 'read-only-storage'] as const)
-      .map((type, binding) => ({binding, visibility: GPUShaderStage.COMPUTE, buffer: {type}}))
+      .map((type, binding) => ({binding, visibility: GPUShaderStage.COMPUTE, buffer: {type, ...(steps && binding === 0 ? {hasDynamicOffset: true} : {})}}))
   });
   const module = device.createShaderModule({code});
   try {
@@ -96,7 +102,7 @@ async function compile(device: GPUDevice, code: string, ownLines: number): Promi
  * While the GPU works, the Worker only waits, so it can keep the time itself. Giving the device up frees what
  * the task holds. Whether work that the GPU has begun ends early as well is up to the browser.
  */
-async function within(limitMs: number, work: Promise<RangeResult>): Promise<RangeResult> {
+export async function within(limitMs: number, work: Promise<RangeResult>): Promise<RangeResult> {
   const used = current;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
@@ -121,7 +127,7 @@ export function releaseArrays(arrays: readonly ReadArray[]): void {
   uploads.delete(arrays);
 }
 
-function upload(device: GPUDevice, arrays: readonly ReadArray[]): GPUBuffer {
+export function upload(device: GPUDevice, arrays: readonly ReadArray[]): GPUBuffer {
   const found = uploads.get(arrays);
   if (found?.device === device) return found.buffer;
   releaseArrays(arrays);
@@ -139,7 +145,7 @@ function upload(device: GPUDevice, arrays: readonly ReadArray[]): GPUBuffer {
 }
 
 /** Where each array starts, and its sizes, as `engine-wgsl.ts` reads them after the arguments. */
-function places(arrays: readonly ReadArray[]): number[] {
+export function places(arrays: readonly ReadArray[]): number[] {
   const {addresses} = layOut(arrays, gpuWords);
   return arrays.flatMap(({numbers, rows, columns}, index) => [addresses[index]!, numbers.length, rows, columns]);
 }
@@ -196,7 +202,7 @@ async function run({device, layout, pipeline}: Prepared, kernel: AnyKernel, {sta
 }
 
 /** Every number travels as 32 bits, so that integers and fractions can share a buffer. */
-const VIEWS = {num: Float32Array, f32: Float32Array, i32: Int32Array, u32: Uint32Array, bool: Uint32Array} as const;
+export const VIEWS = {num: Float32Array, f32: Float32Array, i32: Int32Array, u32: Uint32Array, bool: Uint32Array} as const;
 
 function numbersFrom(start: number, count: number): Float64Array {
   const numbers = new Float64Array(count);
@@ -205,13 +211,13 @@ function numbersFrom(start: number, count: number): Float64Array {
 }
 
 /** The same as `toBits` for numbers of one type, which the browser converts all at once. */
-function columnBits(values: Float64Array, type: ValueType): Uint32Array<ArrayBuffer> {
+export function columnBits(values: Float64Array, type: ValueType): Uint32Array<ArrayBuffer> {
   const bits = new Uint32Array(values.length);
   new VIEWS[type](bits.buffer).set(values);
   return bits;
 }
 
-function toBits(values: ArrayLike<number>, typeAt: (index: number) => ValueType): Uint32Array<ArrayBuffer> {
+export function toBits(values: ArrayLike<number>, typeAt: (index: number) => ValueType): Uint32Array<ArrayBuffer> {
   const bits = new Uint32Array(values.length);
   const views = {num: new Float32Array(bits.buffer), i32: new Int32Array(bits.buffer), u32: bits};
   for (let index = 0; index < values.length; index++) {

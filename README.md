@@ -144,6 +144,29 @@ define blur (value) (number) (reach)
 - A place that is not there ends the task with `OUTSIDE` and the number of the item, so check the edges first. An ordinary `call function` goes on with empty text there.
 - Numbers in the array have to be finite. On WebGPU, one array can have up to 16,777,216 numbers, all arrays of a task take up to 128 MiB, and whole numbers go up to 16,777,216.
 
+### Step through a table, looking at the cells around
+
+Some calculations work out each cell from those around it, and then go on with the results: the Game of Life, heat that spreads, and so on. This block does as many steps as you say:
+
+```text
+step all cells of (board) with [next] [100] times around [1] beyond the edge [opposite edge] arguments [{}] on [WebGPU] into buffer [board] then call [show]
+
+define next (cell)
+  ...
+  change thread variable [sum] by (cell around: right (thread variable [dx]) down (thread variable [dy]))
+  ...
+```
+
+- The table is an array of TurboWarp-Arrays with rows and columns, or a buffer made from one. Pictures and JSON arrays cannot be used.
+- The function gets its cell and, if it wants, the number of it. `cell around` takes the distance from there: negative numbers are to the left and up, and right 0 down 0 is the cell itself. true and false are 1 and 0.
+- All cells of a step see the table as it was before the step, so the order of the work makes no difference.
+- `around` is the distance to the farthest cell, from 0 to 15. Reading farther ends the task with `OUTSIDE`, the number of the item and the step.
+- Beyond the edge is either the opposite edge or 0.
+- What the function returns is the cell of the next step, so it must have the same type. Only the results of the last step go into the buffer.
+- With WebGPU the cells stay on the GPU between the steps, and those around are read from a ring buffer, which saves most of the loading. It suits many steps and large tables. With WebAssembly and JavaScript, one Worker does all the work.
+- Tasks have a time limit. Raise it with `set time limit of tasks` for many steps.
+- Handwritten functions cannot be used with this block yet.
+
 ### Handwritten functions
 
 `implement function [f] in [WAT] as [...]` gives a function its own WebAssembly, and `[WGSL]` its own shader. Write only the function; memory, loops over the items and buffers are added. The parameters have the order and types of the definition.
@@ -180,7 +203,7 @@ fn kernel(x: f32, by: f32) -> f32 { return x * by; }
 
 ## Load the extension
 
-Load it unsandboxed from `https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-compute@0.8.0/dist/compute.js`. WebGPU, variables and calls need 0.2.0 or newer, number types 0.3.0, buffers and handwritten functions 0.4.0, marks in the editor 0.5.0, arrays of other extensions 0.6.0, reading arrays inside a function 0.7.0, collecting numbers 0.8.0.
+Load it unsandboxed from `https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-compute@0.9.0/dist/compute.js`. WebGPU, variables and calls need 0.2.0 or newer, number types 0.3.0, buffers and handwritten functions 0.4.0, marks in the editor 0.5.0, arrays of other extensions 0.6.0, reading arrays inside a function 0.7.0, collecting numbers 0.8.0, stepping a grid 0.9.0.
 
 ## Block reference
 
@@ -337,6 +360,52 @@ Starts the same work and reports a promise for the name of the buffer, to use wi
 | `ARGS` | String, default: `{}` |
 | `ENGINE` | String, default: `auto` |
 | `BUFFER` | String, default: `found` |
+
+### `step all cells of [ITEMS] with [FUNCTION] [TIMES] times around [AROUND] beyond the edge [EDGE] arguments [ARGS] on [ENGINE] into buffer [BUFFER] then call [THEN]`
+
+Works out every cell of a table from the cells around it, and does so again with the results, as often as it says: the Game of Life, heat that spreads, and so on. The table is an array of TurboWarp-Arrays with rows and columns, or a buffer made from one. The function gets the cell, then its number, and reads others with `cell around`, up to AROUND cells far (0 to 15). All cells of a step see the cells as they were before it. What it returns has the type of the cell. Only the last step goes into the buffer. With WebGPU the cells stay on the GPU in between, and those around are read from a ring buffer. With WebAssembly and JavaScript one Worker does it all.
+
+| Property | Value |
+|---|---|
+| Type | Command |
+| Opcode | `startSteps` |
+| `FUNCTION` | String, default: `next` |
+| `ITEMS` | String, default: `cells` |
+| `TIMES` | Number, default: `1` |
+| `AROUND` | Number, default: `1` |
+| `EDGE` | String, default: `wrap` |
+| `ARGS` | String, default: `{}` |
+| `ENGINE` | String, default: `auto` |
+| `BUFFER` | String, default: `cells` |
+| `THEN` | String, default: `show result` |
+
+### `step all cells of [ITEMS] with [FUNCTION] [TIMES] times around [AROUND] beyond the edge [EDGE] arguments [ARGS] on [ENGINE] into buffer [BUFFER]`
+
+Starts the same work and reports a promise for the name of the buffer, to use with the `await` blocks of Named Functions.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `promiseSteps` |
+| `FUNCTION` | String, default: `next` |
+| `ITEMS` | String, default: `cells` |
+| `TIMES` | Number, default: `1` |
+| `AROUND` | Number, default: `1` |
+| `EDGE` | String, default: `wrap` |
+| `ARGS` | String, default: `{}` |
+| `ENGINE` | String, default: `auto` |
+| `BUFFER` | String, default: `cells` |
+
+### `cell around: right [RIGHT] down [DOWN]`
+
+In a function that steps through a table, reports a cell by how far it is from the own one; negative numbers are to the left and up, and 0 and 0 is the cell itself. true and false are 1 and 0. Farther away than the start block says, the task fails with `OUTSIDE`. Anywhere else it reports empty text.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `neighbor` |
+| `RIGHT` | Number, default: `1` |
+| `DOWN` | Number, default: `0` |
 
 ### `set buffer [BUFFER] to [NUMBERS] as [TYPE]`
 

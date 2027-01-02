@@ -24,10 +24,13 @@ export interface Use {
   targetId: string;
   /** Some block needs it to be a condition. */
   collect?: true;
+  /** Some block uses it for items that have no cells around them. */
+  plain?: true;
 }
 
 const COLLECTS = new Set(['startCollect', 'promiseCollect']);
-const STARTS = new Set([...COLLECTS, 'startItems', 'startCount', 'startInto', 'promiseItems', 'promiseCount', 'promiseInto']);
+const STEPS = new Set(['startSteps', 'promiseSteps']);
+const STARTS = new Set([...COLLECTS, ...STEPS, 'startItems', 'startCount', 'startInto', 'promiseItems', 'promiseCount', 'promiseInto']);
 
 /** What a person typed or chose in the input, unless there is a reporter in it. */
 function typed(block: SavedBlock, name: string, blocks: SavedBlocks): string | undefined {
@@ -58,7 +61,7 @@ export function readUses(targets: readonly {id: string; blocks: {_blocks: SavedB
       }
       // `compare` always works the blocks out as well.
       const engine = starting ? typed(block, 'ENGINE', blocks) : 'js';
-      starts.push({callee, targetId, ...(COLLECTS.has(name) ? {collect: true} : {}), language: engine === 'js' ? undefined : engine === 'webgpu' ? 'wgsl' : 'wat'});
+      starts.push({callee, targetId, ...(COLLECTS.has(name) ? {collect: true} : {}), ...(STEPS.has(name) ? {} : {plain: true}), language: engine === 'js' ? undefined : engine === 'webgpu' ? 'wgsl' : 'wat'});
     }
   }
   const uses = new Map<string, Use>();

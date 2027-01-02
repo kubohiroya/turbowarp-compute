@@ -1,9 +1,11 @@
-import {expose, transfer} from 'comlink';
+import {expose, releaseProxy, transfer, type Remote} from 'comlink';
 import {fromFlags} from './collect.js';
 import type {ComputeErrorCode} from './errors.js';
 import {createGpuEngine, EngineError, releaseArrays} from './engine-gpu.js';
-import {createJsEngine} from './engine-js.js';
-import {createWasmEngine} from './engine-wasm.js';
+import {createGpuGridEngine} from './engine-gpu-grid.js';
+import {createJsEngine, createJsGridEngine} from './engine-js.js';
+import {createWasmEngine, createWasmGridEngine} from './engine-wasm.js';
+import type {GridSize, Progress, RunGrid} from './grid.js';
 import {isHandwritten} from './ir.js';
 import type {ReadArray} from './read-arrays.js';
 import type {AnyKernel, Kernel, Range, RangeResult, RunRange, RunRangeLater} from './kernel.js';
@@ -17,6 +19,8 @@ export interface RangeRequest {
   /** Sent with the first range of a kernel; the Worker keeps it for the next ones. */
   prepare?: {kernel: AnyKernel; engine: EngineChoice};
   range: Omit<Range, 'arrays'>;
+  /** For a kernel with `grid`. The range holds all of its cells then. */
+  grid?: GridSize;
   /** For a program that reads arrays. They come with the first range of the task and stay until `forget`. */
   task?: number;
   arrays?: readonly ReadArray[];
@@ -26,7 +30,7 @@ export interface RangeRequest {
 /** `failed` is about the engine and not about one item. */
 export type RangeResponse = (RangeResult | {failed: ComputeErrorCode; message: string}) & {engine: EngineName; ms: number};
 
-interface Ready {engine: EngineName; run: RunRange | RunRangeLater; collect?: true | undefined}
+interface Ready {engine: EngineName; run?: RunRange | RunRangeLater; runGrid?: RunGrid; collect?: true | undefined}
 
 /** Plain functions, so tests can use them without a Worker. */
 export function createComputeWorker() {
@@ -38,7 +42,7 @@ export function createComputeWorker() {
       if (arrays) releaseArrays(arrays);
       kept.delete(task);
     },
-    async run({id, prepare, range, task, arrays, limitMs}: RangeRequest): Promise<RangeResponse> {
+    async run({id, prepare, range, grid, task, arrays, limitMs}: RangeRequest, progress?: Progress): Promise<RangeResponse> {
       let kernel = ready.get(id);
       if (!kernel) {
         if (!prepare) throw new Error('The kernel was not sent.');
@@ -50,11 +54,16 @@ export function createComputeWorker() {
       const before = performance.now();
       let result;
       try {
-        result = await kernel.run(read ? {...range, arrays: read} : range, limitMs);
+        const given = read ? {...range, arrays: read} : range;
+        result = grid ? await kernel.runGrid!({...given, ...grid, items: range.items!}, (steps) => { void progress?.(steps); }, limitMs)
+          : await kernel.run!(given, limitMs);
         if (kernel.collect && 'values' in result) result = {found: fromFlags(result.values, range.start)};
       } catch (error) {
         if (!(error instanceof EngineError)) throw error;
         result = {failed: error.code, message: error.message};
+      } finally {
+        // The type stays out of the signature, as the declarations of this package cannot refer to Comlink.
+        if (progress && releaseProxy in progress) (progress as unknown as Remote<Progress>)[releaseProxy]();
       }
       const response = {...result, engine: kernel.engine, ms: performance.now() - before};
       if ('values' in response) return transfer(response, [response.values.buffer]);
@@ -65,6 +74,7 @@ export function createComputeWorker() {
 export type ComputeWorker = ReturnType<typeof createComputeWorker>;
 
 function start(kernel: AnyKernel, choice: EngineChoice): Ready {
+  if (kernel.grid) return startGrid(kernel as Kernel, choice);
   if (choice === 'webgpu') return {engine: 'webgpu', run: createGpuEngine(kernel)};
   if (isHandwritten(kernel.program)) return {engine: 'wasm', run: createWasmEngine(kernel)};
   if (choice !== 'js') {
@@ -72,10 +82,24 @@ function start(kernel: AnyKernel, choice: EngineChoice): Ready {
       return {engine: 'wasm', run: createWasmEngine(kernel)};
     } catch (error) {
       // `auto` may use JavaScript instead, and says so. A chosen engine is never replaced.
-      if (choice === 'wasm') throw new Error(`WebAssembly cannot be used here: ${String(error)}`);
+      if (choice === 'wasm') throw noWasm(error);
     }
   }
   return {engine: 'js', run: createJsEngine(kernel as Kernel)};
 }
+
+function startGrid(kernel: Kernel, choice: EngineChoice): Ready {
+  if (choice === 'webgpu') return {engine: 'webgpu', runGrid: createGpuGridEngine(kernel)};
+  if (choice !== 'js') {
+    try {
+      return {engine: 'wasm', runGrid: createWasmGridEngine(kernel)};
+    } catch (error) {
+      if (choice === 'wasm') throw noWasm(error);
+    }
+  }
+  return {engine: 'js', runGrid: createJsGridEngine(kernel)};
+}
+
+const noWasm = (error: unknown) => new Error(`WebAssembly cannot be used here: ${String(error)}`);
 
 export const exposeComputeWorker = (): void => expose(createComputeWorker());

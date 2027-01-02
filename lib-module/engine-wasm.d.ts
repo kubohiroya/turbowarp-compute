@@ -1,3 +1,4 @@
+import { type RunGrid } from './grid.js';
 import { type Handwritten } from './ir.js';
 import type { AnyKernel, RunRange } from './kernel.js';
 export interface WasmModule {
@@ -11,3 +12,4 @@ export declare function compileWasm(kernel: AnyKernel): WasmModule;
 export declare function checkWat(program: Handwritten): void;
 /** Compiles now, so a page that forbids WebAssembly fails here and not in the middle of a task. */
 export declare function createWasmEngine(kernel: AnyKernel): RunRange;
+export declare function createWasmGridEngine(kernel: AnyKernel): RunGrid;

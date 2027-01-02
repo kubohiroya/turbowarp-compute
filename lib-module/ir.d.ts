@@ -75,6 +75,12 @@ export type Expression = {
     array: number;
     at: readonly [Expression] | readonly [Expression, Expression];
     channel?: number;
+}
+/** A cell of the table that the steps go through, counted from the own one. Only for a kernel with `grid`. */
+ | {
+    op: 'neighbor';
+    right: Expression;
+    down: Expression;
 } | {
     op: 'size';
     array: number;
