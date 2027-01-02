@@ -47,7 +47,7 @@ export class TaskManager {
             id: this.nextId++, request, lane, kernelId: this.kernelId(request), callbacks, total,
             values: new Float64Array(request.kernel.collect ? 0 : total), found: new Map(), waiting: ranges(total, lane === 'gpu' || request.grid ? 1 : this.size.cpu * RANGES_PER_WORKER),
             size: lane === 'gpu' && !request.grid ? smallest(request) : Infinity,
-            done: 0, submitted: this.now(), workMs: 0, engine: undefined, started: undefined, timer: undefined
+            done: 0, submitted: this.now(), workMs: 0, steps: undefined, engine: undefined, started: undefined, timer: undefined
         };
         this.tasks.set(task.id, task);
         if (total === 0)
@@ -194,8 +194,10 @@ export class TaskManager {
         }
         if ('found' in response)
             task.found.set(start, response.found);
-        else
+        else {
             task.values.set(response.values, start);
+            task.steps = response.steps;
+        }
         task.done += count;
         if (task.lane === 'gpu')
             task.size = nextSize(count, response.ms, smallest(task.request));
@@ -220,7 +222,7 @@ export class TaskManager {
             totalMs: this.now() - task.submitted, workMs: task.workMs,
             runMs: task.started === undefined ? 0 : this.now() - task.started - (task.request.fold?.spentMs ?? 0), ...(task.engine ? { engine: task.engine } : {})
         };
-        const outcome = !error ? { state: 'done', values: task.request.kernel.collect ? join(task.found) : task.values, stats }
+        const outcome = !error ? { state: 'done', values: task.request.kernel.collect ? join(task.found) : task.values, ...(task.steps === undefined ? {} : { steps: task.steps }), stats }
             : { state: error.code === 'CANCELLED' ? 'cancelled' : 'failed', error, stats };
         queueMicrotask(() => guard(() => task.callbacks.onSettled(outcome)));
         this.pump();

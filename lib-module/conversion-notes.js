@@ -1,7 +1,7 @@
 /** Where an editor finds, on the VM's runtime, the blocks that keep a function from being converted. */
 export const CONVERSION_NOTES_PORT = Symbol.for('@kubohiroya/turbowarp-compute/conversion-notes/v1');
 const COLLECTS = new Set(['startCollect', 'promiseCollect']);
-const STEPS = new Set(['startSteps', 'promiseSteps']);
+const STEPS = new Set(['startSteps', 'promiseSteps', 'startSettle', 'promiseSettle']);
 const REDUCES = new Set(['startReduce', 'promiseReduce']);
 const STARTS = new Set([...COLLECTS, ...STEPS, 'startItems', 'startCount', 'startInto', 'promiseItems', 'promiseCount', 'promiseInto']);
 /** What a person typed or chose in the input, unless there is a reporter in it. */

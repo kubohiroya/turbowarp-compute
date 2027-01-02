@@ -1,6 +1,7 @@
 import {columnBits, NO_FAULT, places, toBits, upload, VIEWS, withDevice, within, type Prepared} from './engine-gpu.js';
 import {compileGridWgsl, FAULT_SLOTS, TILE_ROWS, WORKGROUP_SIZE} from './engine-wgsl.js';
 import {sometimes, type GridTask, type Progress, type RunGrid} from './grid.js';
+import {isInteger} from './ir.js';
 import type {Kernel, RangeResult} from './kernel.js';
 import {GPU_RANGE, paced} from './pace.js';
 
@@ -8,7 +9,10 @@ import {GPU_RANGE, paced} from './pace.js';
 const MAX_GROUPS = 65_535;
 /** Each dispatch has its own part of the uniform buffer, at a place that every device allows. */
 const UNIFORM_STRIDE = 256;
-const FAULT_BYTES = FAULT_SLOTS * 4;
+/** After the faults comes the last step, counted from 1, in which a cell changed. */
+const FAULT_BYTES = (FAULT_SLOTS + 1) * 4;
+const STEP_BYTES = 32;
+const LARGEST_F32 = 2 ** 128 - 2 ** 104;
 
 /** Some tiles of one step. */
 interface Part {step: number; first: number; count: number}
@@ -27,7 +31,7 @@ export function nextParts(from: {step: number; tile: number}, tiles: number, tim
   return parts;
 }
 
-/** Runs all steps of a grid on the GPU. Cells come back only after the last one; in between, only faults are looked at. */
+/** Runs all steps of a grid on the GPU. Cells come back only after the last one; in between, only faults are looked at, and whether cells still change. */
 export function createGpuGridEngine(kernel: Kernel): RunGrid {
   const attempt = withDevice(compileGridWgsl(kernel), 0, true);
   return (task, progress, limitMs) => {
@@ -36,9 +40,10 @@ export function createGpuGridEngine(kernel: Kernel): RunGrid {
   };
 }
 
-async function run({device, layout, pipeline}: Prepared, {program: {params, result}, bindings}: Kernel, task: GridTask, progress: Progress): Promise<RangeResult> {
-  const {rows, columns, times, items, args, outer, arrays = []} = task;
-  if (times === 0 || items.length === 0) return {values: items};
+async function run({device, layout, pipeline}: Prepared, {program: {params, result}, bindings, grid}: Kernel, task: GridTask, progress: Progress): Promise<RangeResult> {
+  const {rows, columns, times, within = 0, items, args, outer, arrays = []} = task;
+  const back = grid?.back;
+  if (times === 0 || items.length === 0) return {values: items, steps: 0};
   const tiles = Math.ceil(columns / WORKGROUP_SIZE) * Math.ceil(rows / TILE_ROWS);
   const size = items.length * 4;
   const buffers: GPUBuffer[] = [];
@@ -68,15 +73,18 @@ async function run({device, layout, pipeline}: Prepared, {program: {params, resu
     const fault = buffer(STORAGE | COPY_SRC, FAULT_BYTES), readFault = buffer(MAP_READ, FAULT_BYTES);
     const data = arrays.length ? upload(device, arrays) : buffer(STORAGE, 4);
     const groups = [0, 1].map((from) => device.createBindGroup({
-      layout, entries: [{buffer: uniforms, size: 16}, ...[values, cells[from]!, cells[1 - from]!, fault, data].map((made) => ({buffer: made}))]
+      layout, entries: [{buffer: uniforms, size: STEP_BYTES}, ...[values, cells[from]!, cells[1 - from]!, fault, data].map((made) => ({buffer: made}))]
         .map((resource, binding) => ({binding, resource}))
     }));
     const noFaults = new Uint32Array(FAULT_SLOTS).fill(NO_FAULT);
+    // Two steps ago, there is nothing to compare the first step with, so it counts as a change.
+    device.queue.writeBuffer(fault, FAULT_SLOTS * 4, Uint32Array.of(back === 2 ? 1 : 0));
+    const limit = isInteger(result) || result === 'bool' ? Math.min(Math.floor(within), 2 ** 32 - 1) : new Uint32Array(Float32Array.of(Math.min(within, LARGEST_F32)).buffer)[0]!;
 
     /** Gives the fault of each part. */
     const submit = (parts: readonly Part[]) => checked(async () => {
       const settings = new Uint32Array(parts.length * UNIFORM_STRIDE / 4);
-      parts.forEach(({first}, slot) => settings.set([first, slot, rows, columns], slot * UNIFORM_STRIDE / 4));
+      parts.forEach(({step, first}, slot) => settings.set([first, slot, rows, columns, step + 1, limit], slot * UNIFORM_STRIDE / 4));
       device.queue.writeBuffer(uniforms, 0, settings);
       device.queue.writeBuffer(fault, 0, noFaults);
       const encoder = device.createCommandEncoder();
@@ -96,6 +104,7 @@ async function run({device, layout, pipeline}: Prepared, {program: {params, resu
     });
 
     let wanted = Math.ceil(GPU_RANGE / (WORKGROUP_SIZE * TILE_ROWS));
+    let steps = times;
     for (let at = {step: 0, tile: 0}; at.step < times;) {
       const parts = nextParts(at, tiles, times, wanted);
       const before = performance.now();
@@ -116,6 +125,12 @@ async function run({device, layout, pipeline}: Prepared, {program: {params, resu
         }
         return {fault: first >>> 1, step, ...(first % 2 ? {} : {outside: true})};
       }
+      const changed = faults[FAULT_SLOTS]!;
+      if (back && changed < at.step) {
+        // The step after the last change was the first without one. Those that followed in this submission did nothing.
+        steps = changed + 1;
+        break;
+      }
       wanted = Math.max(1, paced(parts.reduce((sum, {count}) => sum + count, 0), ms));
       progress(at.step);
     }
@@ -123,10 +138,10 @@ async function run({device, layout, pipeline}: Prepared, {program: {params, resu
     const read = buffer(MAP_READ, size);
     return await checked(async () => {
       const encoder = device.createCommandEncoder();
-      encoder.copyBufferToBuffer(cells[times % 2]!, 0, read, 0, size);
+      encoder.copyBufferToBuffer(cells[steps % 2]!, 0, read, 0, size);
       device.queue.submit([encoder.finish()]);
       await read.mapAsync(GPUMapMode.READ);
-      return {values: new Float64Array(new VIEWS[result](read.getMappedRange()))};
+      return {values: new Float64Array(new VIEWS[result](read.getMappedRange())), steps};
     });
   } finally {
     for (const made of buffers) made.destroy();

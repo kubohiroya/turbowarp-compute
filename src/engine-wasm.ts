@@ -399,7 +399,7 @@ export function createWasmGridEngine(kernel: AnyKernel): RunGrid {
     reserve(first + length * 16);
     const tables = [0, 1].map((table) => new Float64Array(memory.buffer, first + table * length * 8, length).fill(0)) as [Float64Array, Float64Array];
     global('stride').value = (columns + 2 * rule.around) * 8;
-    return stepThrough(task, rule, tables, progress, (row, place, from) =>
+    return stepThrough(task, rule, kernel.program.result === 'f32', tables, progress, (row, place, from) =>
       call(columns, row * columns, tables[from].byteOffset + place * 8, tables[1 - from]!.byteOffset + place * 8, args, outer));
   };
 }

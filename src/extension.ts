@@ -46,6 +46,7 @@ interface Count {COUNT: unknown}
 interface Into {BUFFER: unknown}
 interface Combining {COMBINE: unknown; INITIAL: unknown}
 interface Steps {TIMES: unknown; AROUND: unknown; EDGE: unknown}
+interface Settling {BACK: unknown; WITHIN: unknown}
 
 /** The buffer for the results, or for the numbers of the items for which the function is true. */
 interface Target {buffer: string; collect?: true; grid?: GridChoice; reduce?: undefined}
@@ -69,6 +70,8 @@ interface TaskRecord {
   progress: number;
   engine: string;
   ms: number;
+  /** How many steps were done, for a table. */
+  steps: number | '';
   error: string;
   handle?: TaskHandle;
 }
@@ -176,6 +179,14 @@ export class ComputeExtension implements TurboWarpExtension {
     return this.startPromise(args, () => readGiven(args.ITEMS, this.buffers), util, {...this.target(args), grid: this.gridOf(args)});
   }
 
+  public startSettle(args: StartArgs & Items & Into & Steps & Settling & {THEN: unknown}, util: BlockUtility): void {
+    this.startThenCall(args, () => readGiven(args.ITEMS, this.buffers), util, {...this.target(args), grid: this.settlingGridOf(args)});
+  }
+
+  public promiseSettle(args: StartArgs & Items & Into & Steps & Settling, util: BlockUtility): string {
+    return this.startPromise(args, () => readGiven(args.ITEMS, this.buffers), util, {...this.target(args), grid: this.settlingGridOf(args)});
+  }
+
   public startReduce(args: StartArgs & Items & Combining & {THEN: unknown}, util: BlockUtility): void {
     this.startThenCall(args, () => readGiven(args.ITEMS, this.buffers), util, {reduce: args});
   }
@@ -192,6 +203,11 @@ export class ComputeExtension implements TurboWarpExtension {
   private gridOf({TIMES, AROUND, EDGE}: Steps): GridChoice {
     const {Cast} = this.scratch;
     return {times: Cast.toNumber(TIMES), around: Cast.toNumber(AROUND), edge: Cast.toString(EDGE)};
+  }
+
+  private settlingGridOf(args: Steps & Settling): GridChoice {
+    const {Cast} = this.scratch;
+    return {...this.gridOf(args), settle: {back: Cast.toString(args.BACK), within: Cast.toNumber(args.WITHIN)}};
   }
 
   private target({BUFFER}: Into): Target {
@@ -220,6 +236,7 @@ export class ComputeExtension implements TurboWarpExtension {
       case 'progress': return task.progress;
       case 'engine': return task.engine;
       case 'time': return task.ms;
+      case 'steps': return task.steps;
       case 'error': return task.error;
       default: return '';
     }
@@ -395,7 +412,7 @@ export class ComputeExtension implements TurboWarpExtension {
     args: StartArgs, input: () => GivenItems, into: Target | ToOne | undefined, targetId: string,
     settled: (outcome: Settled, task: TaskRecord) => void
   ): void {
-    const task: TaskRecord = {id: ++this.taskCount, targetId, state: 'queued', progress: 0, engine: '', ms: 0, error: ''};
+    const task: TaskRecord = {id: ++this.taskCount, targetId, state: 'queued', progress: 0, engine: '', ms: 0, steps: '', error: ''};
     this.tasks.set(task.id, task);
     this.forgetOldTasks();
     const finish = (outcome: Settled) => {
@@ -415,6 +432,7 @@ export class ComputeExtension implements TurboWarpExtension {
         onSettled: (outcome) => {
           task.engine = outcome.stats.engine ?? '';
           task.ms = Math.round(outcome.stats.totalMs * 10) / 10;
+          if (outcome.state === 'done') task.steps = outcome.steps ?? '';
           finish(outcome.state === 'done' ? work.keep(outcome.values)
             : {state: outcome.state, error: describe(outcome.error)});
         }

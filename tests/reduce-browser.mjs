@@ -65,7 +65,8 @@ try {
     for (const engine of ['js', 'wasm', 'webgpu']) {
       const given = globalThis.lab.reduction('small', 100_000, engine);
       given.input.items.fill(2);
-      given.input.items[70_000] = given.input.items[99_999] = 1;
+      // Both are in the range of one Worker. Of two Workers, the one that answers first would be heard.
+      given.input.items[70_000] = given.input.items[70_200] = 1;
       given.make.whole = true;
       const {error} = await globalThis.reduce(given);
       found[engine] = [error?.code, error?.message.slice(0, 48)];

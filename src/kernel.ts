@@ -36,7 +36,7 @@ export interface Range {
 }
 
 /** Results of a range, or the numbers of the items it found in rising order, or the item that stopped it, because a number that cannot be used came up or an array has no such place. */
-export type RangeResult = {values: Float64Array<ArrayBuffer>} | {found: Uint32Array<ArrayBuffer>} | {fault: number; outside?: true; /** Of a grid, counted from 0. */ step?: number};
+export type RangeResult = {values: Float64Array<ArrayBuffer>; /** Of a grid: how many were done. */ steps?: number} | {found: Uint32Array<ArrayBuffer>} | {fault: number; outside?: true; /** Of a grid, counted from 0. */ step?: number};
 
 export type RunRange = (range: Range) => RangeResult;
 /** Gives up by itself after `limitMs`, if there is one. */

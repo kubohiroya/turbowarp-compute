@@ -106,6 +106,12 @@ export class ComputeExtension {
     promiseSteps(args, util) {
         return this.startPromise(args, () => readGiven(args.ITEMS, this.buffers), util, { ...this.target(args), grid: this.gridOf(args) });
     }
+    startSettle(args, util) {
+        this.startThenCall(args, () => readGiven(args.ITEMS, this.buffers), util, { ...this.target(args), grid: this.settlingGridOf(args) });
+    }
+    promiseSettle(args, util) {
+        return this.startPromise(args, () => readGiven(args.ITEMS, this.buffers), util, { ...this.target(args), grid: this.settlingGridOf(args) });
+    }
     startReduce(args, util) {
         this.startThenCall(args, () => readGiven(args.ITEMS, this.buffers), util, { reduce: args });
     }
@@ -119,6 +125,10 @@ export class ComputeExtension {
     gridOf({ TIMES, AROUND, EDGE }) {
         const { Cast } = this.scratch;
         return { times: Cast.toNumber(TIMES), around: Cast.toNumber(AROUND), edge: Cast.toString(EDGE) };
+    }
+    settlingGridOf(args) {
+        const { Cast } = this.scratch;
+        return { ...this.gridOf(args), settle: { back: Cast.toString(args.BACK), within: Cast.toNumber(args.WITHIN) } };
     }
     target({ BUFFER }) {
         return { buffer: this.scratch.Cast.toString(BUFFER) };
@@ -144,6 +154,7 @@ export class ComputeExtension {
             case 'progress': return task.progress;
             case 'engine': return task.engine;
             case 'time': return task.ms;
+            case 'steps': return task.steps;
             case 'error': return task.error;
             default: return '';
         }
@@ -308,7 +319,7 @@ export class ComputeExtension {
     }
     /** Every start makes a task, also one that cannot run, so that its end is always reported the same way. */
     start(args, input, into, targetId, settled) {
-        const task = { id: ++this.taskCount, targetId, state: 'queued', progress: 0, engine: '', ms: 0, error: '' };
+        const task = { id: ++this.taskCount, targetId, state: 'queued', progress: 0, engine: '', ms: 0, steps: '', error: '' };
         this.tasks.set(task.id, task);
         this.forgetOldTasks();
         const finish = (outcome) => {
@@ -330,6 +341,8 @@ export class ComputeExtension {
                 onSettled: (outcome) => {
                     task.engine = outcome.stats.engine ?? '';
                     task.ms = Math.round(outcome.stats.totalMs * 10) / 10;
+                    if (outcome.state === 'done')
+                        task.steps = outcome.steps ?? '';
                     finish(outcome.state === 'done' ? work.keep(outcome.values)
                         : { state: outcome.state, error: describe(outcome.error) });
                 }

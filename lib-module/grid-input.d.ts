@@ -9,8 +9,13 @@ export interface GridChoice {
     times: number;
     around: number;
     edge: string;
+    /** Without it, all steps are done. */
+    settle?: {
+        back: string;
+        within: number;
+    };
 }
-export declare function readGrid({ times, around, edge }: GridChoice, shape: Shape | undefined): {
+export declare function readGrid({ times, around, edge, settle }: GridChoice, shape: Shape | undefined): {
     rule: GridRule;
     size: GridSize;
 };

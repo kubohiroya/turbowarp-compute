@@ -11,16 +11,22 @@ export interface GridChoice {
   times: number;
   around: number;
   edge: string;
+  /** Without it, all steps are done. */
+  settle?: {back: string; within: number};
 }
 
+const BACK = {previous: 1, 'two ago': 2} as const;
 const invalid = (message: string) => new ComputeError('INVALID_INPUT', message);
 
-export function readGrid({times, around, edge}: GridChoice, shape: Shape | undefined): {rule: GridRule; size: GridSize} {
+export function readGrid({times, around, edge, settle}: GridChoice, shape: Shape | undefined): {rule: GridRule; size: GridSize} {
   if (!Number.isInteger(times) || times < 0) throw invalid('The number of steps must be a whole number, 0 or more.');
   if (!Number.isInteger(around) || around < 0 || around > MAX_AROUND) throw invalid(`The cells around must reach 0 to ${MAX_AROUND} cells far.`);
   if (edge !== 'wrap' && edge !== 'zero') throw invalid(`There is no edge ${edge}.`);
+  const back = settle && BACK[settle.back as keyof typeof BACK];
+  if (settle && !back) throw invalid(`Cells cannot be compared with ${settle.back}.`);
+  if (settle && !(Number.isFinite(settle.within) && settle.within >= 0)) throw invalid('The difference must be a number, 0 or more.');
   if (shape?.length !== 2) throw invalid('The cells must be a table: an array with rows and columns, or a buffer made from one.');
-  return {rule: {around, edge}, size: {rows: shape[0]!, columns: shape[1]!, times}};
+  return {rule: {around, edge, ...(back ? {back} : {})}, size: {rows: shape[0]!, columns: shape[1]!, times, ...(settle ? {within: settle.within} : {})}};
 }
 
 /** The block works in a grid only, where there are cells around the own one. */

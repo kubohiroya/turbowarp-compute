@@ -169,6 +169,19 @@ define next (cell)
 - Tasks have a time limit. Raise it with `set time limit of tasks` for many steps.
 - Handwritten functions cannot be used with this block yet.
 
+#### End when the cells settle
+
+If you do not know how many steps it takes, use the block that steps `until they settle`. It ends after the first step in which no cell differs by more than you allow from what it is compared with:
+
+```text
+step all cells of (board) with [next] until they settle, at most [1000] times, when no cell differs from [two steps ago] by more than [0] around [1] beyond the edge [opposite edge] arguments [{}] on [WebGPU] into buffer [board] then call [show]
+```
+
+- Cells are compared with `the step before` or `two steps ago`. The Game of Life often leaves shapes that keep blinking, so compare it with two steps ago. Shapes that repeat after three steps or more, or that keep moving, go on until the largest number of steps.
+- `steps` of the task tells how many were done. If that is the largest number you allowed, the cells may not have settled.
+- **A small difference does not mean that the cells are close to where they would end up.** What changes slowly can still go far. For heat that spreads, try a smaller difference and compare the results.
+- Fractions are rounded differently on WebGPU, so the number of steps can differ a little from the other engines.
+
 ### Reduce to one value
 
 Get only a sum, the largest value or the like, without keeping the results of all items:
@@ -230,7 +243,7 @@ fn kernel(x: f32, by: f32) -> f32 { return x * by; }
 
 ## Load the extension
 
-Load it unsandboxed from `https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-compute@0.10.0/dist/compute.js`. WebGPU, variables and calls need 0.2.0 or newer, number types 0.3.0, buffers and handwritten functions 0.4.0, marks in the editor 0.5.0, arrays of other extensions 0.6.0, reading arrays inside a function 0.7.0, collecting numbers 0.8.0, stepping a grid 0.9.0, reducing to one value 0.10.0.
+Load it unsandboxed from `https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-compute@0.11.0/dist/compute.js`. WebGPU, variables and calls need 0.2.0 or newer, number types 0.3.0, buffers and handwritten functions 0.4.0, marks in the editor 0.5.0, arrays of other extensions 0.6.0, reading arrays inside a function 0.7.0, collecting numbers 0.8.0, stepping a grid 0.9.0, reducing to one value 0.10.0, ending when the cells settle 0.11.0.
 
 ## Block reference
 
@@ -301,7 +314,7 @@ Reports the number of the task that was started last.
 
 ### `[INFO] of task [TASK]`
 
-Reports the state (queued, running, done, failed or cancelled), the percentage done, the engine that really ran (wasm, js or webgpu), the time in milliseconds, or the error of a task. The last 100 finished tasks are kept.
+Reports the state (queued, running, done, failed or cancelled), the percentage done, the engine that really ran (wasm, js or webgpu), the time in milliseconds, how many steps through a table were done, or the error of a task. The last 100 finished tasks are kept.
 
 | Property | Value |
 |---|---|
@@ -417,6 +430,45 @@ Starts the same work and reports a promise for the name of the buffer, to use wi
 | `FUNCTION` | String, default: `next` |
 | `ITEMS` | String, default: `cells` |
 | `TIMES` | Number, default: `1` |
+| `AROUND` | Number, default: `1` |
+| `EDGE` | String, default: `wrap` |
+| `ARGS` | String, default: `{}` |
+| `ENGINE` | String, default: `auto` |
+| `BUFFER` | String, default: `cells` |
+
+### `step all cells of [ITEMS] with [FUNCTION] until they settle, at most [TIMES] times, when no cell differs from [BACK] by more than [WITHIN] around [AROUND] beyond the edge [EDGE] arguments [ARGS] on [ENGINE] into buffer [BUFFER] then call [THEN]`
+
+Steps through a table like the block above, but ends after the first step in which no cell differs by more than WITHIN from what it was one step ago, or two steps ago: then cells that only blink, as in the Game of Life, have settled as well. It ends after TIMES steps in any case. `steps` of the task tells how many were done. A small difference does not mean that the cells are close to where they would end up: what changes slowly can still go far. Fractions are rounded differently on WebGPU, so the number of steps can differ a little between engines.
+
+| Property | Value |
+|---|---|
+| Type | Command |
+| Opcode | `startSettle` |
+| `FUNCTION` | String, default: `next` |
+| `ITEMS` | String, default: `cells` |
+| `TIMES` | Number, default: `1000` |
+| `BACK` | String, default: `previous` |
+| `WITHIN` | Number, default: `0` |
+| `AROUND` | Number, default: `1` |
+| `EDGE` | String, default: `wrap` |
+| `ARGS` | String, default: `{}` |
+| `ENGINE` | String, default: `auto` |
+| `BUFFER` | String, default: `cells` |
+| `THEN` | String, default: `show result` |
+
+### `step all cells of [ITEMS] with [FUNCTION] until they settle, at most [TIMES] times, when no cell differs from [BACK] by more than [WITHIN] around [AROUND] beyond the edge [EDGE] arguments [ARGS] on [ENGINE] into buffer [BUFFER]`
+
+Starts the same work and reports a promise for the name of the buffer, to use with the `await` blocks of Named Functions.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `promiseSettle` |
+| `FUNCTION` | String, default: `next` |
+| `ITEMS` | String, default: `cells` |
+| `TIMES` | Number, default: `1000` |
+| `BACK` | String, default: `previous` |
+| `WITHIN` | Number, default: `0` |
 | `AROUND` | Number, default: `1` |
 | `EDGE` | String, default: `wrap` |
 | `ARGS` | String, default: `{}` |

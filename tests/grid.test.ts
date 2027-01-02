@@ -7,7 +7,7 @@ import {checkStep, readGrid, wholeSteps} from '../src/grid-input.js';
 import {MAX_AROUND, sometimes, type GridTask} from '../src/grid.js';
 import type {Kernel} from '../src/kernel.js';
 import {item} from './array-programs.js';
-import {gridPrograms, gridTask, neighbor, plainSteps} from './grid-programs.js';
+import {gridPrograms, gridTask, neighbor, plainSettle, plainSteps} from './grid-programs.js';
 import {arg, give, lower, op, save, source, type Node} from './helpers.js';
 
 const engines = {js: createJsGridEngine, wasm: createWasmGridEngine};
@@ -25,7 +25,7 @@ describe('steps through a table', () => {
         for (const times of [0, 1, 4]) {
           const kernel = made.kernel({edge}), task = gridTask(made, rows, columns, times);
           const values = plainSteps(made, kernel.grid!, task);
-          for (const found of both(kernel, task)) expect(found).toEqual({values});
+          for (const found of both(kernel, task)) expect(found).toEqual({values, steps: times});
         }
       }
     }
@@ -34,7 +34,7 @@ describe('steps through a table', () => {
   it('look right, down and over the edge, and leave the items as they were', () => {
     const task = cells(2, 3, 1, 1, 2, 3, 4, 5, 6);
     for (const [right, down, values] of [[1, 0, [2, 3, 1, 5, 6, 4]], [0, 1, [4, 5, 6, 1, 2, 3]], [-1, -1, [6, 4, 5, 3, 1, 2]]] as const) {
-      for (const found of both(reading(neighbor(right, down)), task)) expect(found).toEqual({values: Float64Array.from(values)});
+      for (const found of both(reading(neighbor(right, down)), task)) expect(found).toEqual({values: Float64Array.from(values), steps: 1});
     }
     expect([...task.items]).toEqual([1, 2, 3, 4, 5, 6]);
   });
@@ -54,11 +54,35 @@ describe('steps through a table', () => {
     const arrays = [{kind: 'u8' as const, numbers: Uint8Array.of(0, 10), rows: 2, columns: 1}];
     for (const create of Object.values(engines)) {
       const run = create(kernel);
-      expect(run({...cells(1, 2, 2, 1, 2), arrays}, () => {})).toEqual({values: Float64Array.of(21, 22)});
+      expect(run({...cells(1, 2, 2, 1, 2), arrays}, () => {})).toEqual({values: Float64Array.of(21, 22), steps: 2});
       const large = {...cells(300, 300, 1, ...Array<number>(90_000).fill(1)), arrays};
-      expect(run(large, () => {})).toEqual({values: new Float64Array(90_000).fill(11)});
-      expect(run({...cells(1, 2, 2, 1, 2), arrays}, () => {})).toEqual({values: Float64Array.of(21, 22)});
+      expect(run(large, () => {})).toEqual({values: new Float64Array(90_000).fill(11), steps: 1});
+      expect(run({...cells(1, 2, 2, 1, 2), arrays}, () => {})).toEqual({values: Float64Array.of(21, 22), steps: 2});
     }
+  });
+
+  it.each([
+    ['life', 1, 0], ['life', 2, 0], ['lifeOfBooleans', 2, 0], ['heat', 1, 0.01], ['heat', 2, 0.01], ['spread', 1, 0], ['spread', 2, 0], ['spread', 1, 3], ['far', 1, 0]
+  ] as const)('%s ends when it differs from %i steps ago by %d at most', (name, back, within) => {
+    // This one never settles, and each of its cells looks at 81 others.
+    const made = gridPrograms[name], most = name === 'far' ? 30 : 300, seen = new Set<string>();
+    for (const [rows, columns] of [[1, 1], [2, 3], [9, 8], [13, 17]] as const) {
+      const kernel = made.kernel({back}), task = {...gridTask(made, rows, columns, most), within};
+      const settled = plainSettle(made, kernel.grid!, task);
+      seen.add(settled.steps < most ? 'settled' : 'never');
+      // Also when it settles in the last step that is allowed, and when there is one too few.
+      for (const times of [most, settled.steps, settled.steps - 1]) {
+        for (const found of both(kernel, {...task, times})) expect(found).toEqual(plainSettle(made, kernel.grid!, {...task, times}));
+      }
+    }
+    expect(seen).toContain(name === 'far' ? 'never' : 'settled');
+  });
+
+  it('compare fractions of 32 bits like a GPU does', () => {
+    // 0.1 in 32 bits is a little more than in 64.
+    const grow = {...reading(op('add', arg('cell'), 0.1)), grid: {around: 0, edge: 'zero', back: 1}} as Kernel;
+    const single: Kernel = {...grow, program: {...grow.program, params: [{name: 'cell', type: 'f32'}], result: 'f32', body: [{op: 'return', value: {op: 'convert', type: 'f32', value: {op: 'const', value: 0.1}}}]}};
+    for (const found of both(single, {...cells(1, 1, 9, 0), within: 0.1})) expect(found).toEqual({values: Float64Array.of(Math.fround(0.1)), steps: 1});
   });
 
   it('tell how far they are, but not at every step', () => {
@@ -94,8 +118,10 @@ describe('what a block says about the steps', () => {
   it('is checked', () => {
     const choice = {times: 3, around: 2, edge: 'zero'};
     expect(readGrid(choice, [4, 5])).toEqual({rule: {around: 2, edge: 'zero'}, size: {rows: 4, columns: 5, times: 3}});
+    expect(readGrid({...choice, settle: {back: 'two ago', within: 0.5}}, [4, 5])).toEqual({rule: {around: 2, edge: 'zero', back: 2}, size: {rows: 4, columns: 5, times: 3, within: 0.5}});
     for (const [wrong, shape, message] of [
       [{times: -1}, [1, 1], 'number of steps'], [{times: 1.5}, [1, 1], 'number of steps'], [{around: 16}, [1, 1], '0 to 15'],
+      [{settle: {back: 'x', within: 0}}, [1, 1], 'compared with x'], [{settle: {back: 'previous', within: -1}}, [1, 1], 'difference must be'],
       [{edge: 'x'}, [1, 1], 'no edge x'], [{}, [9], 'must be a table'], [{}, [2, 2, 4], 'must be a table'], [{}, undefined, 'must be a table']
     ] as const) expect(() => readGrid({...choice, ...wrong}, shape as number[] | undefined)).toThrow(message);
   });

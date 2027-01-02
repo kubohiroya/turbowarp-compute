@@ -317,6 +317,55 @@
       ]
     },
     {
+      "opcode": "promiseSettle",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "ARGS",
+          "type": "STRING"
+        },
+        {
+          "id": "AROUND",
+          "type": "NUMBER"
+        },
+        {
+          "id": "BACK",
+          "type": "STRING",
+          "menu": "backs"
+        },
+        {
+          "id": "BUFFER",
+          "type": "STRING"
+        },
+        {
+          "id": "EDGE",
+          "type": "STRING",
+          "menu": "edges"
+        },
+        {
+          "id": "ENGINE",
+          "type": "STRING",
+          "menu": "engines"
+        },
+        {
+          "id": "FUNCTION",
+          "type": "STRING"
+        },
+        {
+          "id": "ITEMS",
+          "type": "STRING"
+        },
+        {
+          "id": "TIMES",
+          "type": "NUMBER"
+        },
+        {
+          "id": "WITHIN",
+          "type": "NUMBER"
+        }
+      ]
+    },
+    {
       "opcode": "promiseSteps",
       "blockType": "REPORTER",
       "arguments": [
@@ -555,6 +604,59 @@
       ]
     },
     {
+      "opcode": "startSettle",
+      "blockType": "COMMAND",
+      "arguments": [
+        {
+          "id": "ARGS",
+          "type": "STRING"
+        },
+        {
+          "id": "AROUND",
+          "type": "NUMBER"
+        },
+        {
+          "id": "BACK",
+          "type": "STRING",
+          "menu": "backs"
+        },
+        {
+          "id": "BUFFER",
+          "type": "STRING"
+        },
+        {
+          "id": "EDGE",
+          "type": "STRING",
+          "menu": "edges"
+        },
+        {
+          "id": "ENGINE",
+          "type": "STRING",
+          "menu": "engines"
+        },
+        {
+          "id": "FUNCTION",
+          "type": "STRING"
+        },
+        {
+          "id": "ITEMS",
+          "type": "STRING"
+        },
+        {
+          "id": "THEN",
+          "type": "STRING"
+        },
+        {
+          "id": "TIMES",
+          "type": "NUMBER"
+        },
+        {
+          "id": "WITHIN",
+          "type": "NUMBER"
+        }
+      ]
+    },
+    {
       "opcode": "startSteps",
       "blockType": "COMMAND",
       "arguments": [
@@ -615,6 +717,10 @@
     }
   ],
   "menus": [
+    {
+      "id": "backs",
+      "acceptReporters": true
+    },
     {
       "id": "bitOperations",
       "acceptReporters": false
